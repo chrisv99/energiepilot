@@ -40,8 +40,22 @@ const geldkleur = (v) => (v > 0.0049 ? KLEUR.opbrengst : v < -0.0049 ? KLEUR.ver
 const STROOM = {
   vast: [["prijs", "Prijs per kWh", "getal"]],
   dubbel: [["prijs_normaal", "Normaaltarief per kWh", "getal"], ["prijs_dal", "Daltarief per kWh", "getal"], ["dal_vanaf", "Dal begint om", [["23", "23:00"], ["21", "21:00"]]]],
+  blokken: [["prijs", "Prijs per kWh buiten de tijdblokken", "getal"]],
   dynamisch: [["opslag", "Opslag per kWh (zonder btw)", "getal"], ["energiebelasting", "Energiebelasting per kWh (zonder btw)", "getal"], ["btw", "Btw %", "getal"]],
 };
+
+// Tijdblokken: het eerste blok dat past bepaalt de prijs.
+const BLOKDAGEN = [["alle", "Alle dagen"], ["week", "Ma t/m vr"], ["weekend", "Za en zo"], ["weekend_feest", "Za, zo, feest"]];
+const LEEG_BLOK = { begin: "", eind: "", dagen: "alle", van: "", tot: "", prijs: "", terugleverkosten: "" };
+const ZOMER = { begin: "01-04", eind: "30-09" };
+const WINTER = { begin: "01-10", eind: "31-03" };
+const SEIZOENEN = [
+  { ...ZOMER, dagen: "weekend_feest", van: "12:00", tot: "16:00" },
+  { ...ZOMER, dagen: "week", van: "12:00", tot: "16:00" },
+  { ...ZOMER, dagen: "alle", van: "00:00", tot: "24:00" },
+  { ...WINTER, dagen: "alle", van: "12:00", tot: "16:00" },
+  { ...WINTER, dagen: "alle", van: "01:00", tot: "06:00" },
+];
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const veilig = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -213,9 +227,12 @@ class EnergiepilotCard extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll("[data-veld]").forEach((el) => {
       el.oninput = el.onchange = () => {
-        this._form[el.dataset.veld] = el.type === "checkbox" ? el.checked : el.value;
+        const waarde = el.type === "checkbox" ? el.checked : el.value;
+        const [veld, nr, deel] = el.dataset.veld.split(".");
+        if (deel) this._form[veld][nr][deel] = waarde;
+        else this._form[veld] = waarde;
         // Deze keuzes bepalen welke velden er staan.
-        if (el.tagName === "SELECT" || el.dataset.veld === "salderen") this._teken();
+        if (["vorm", "salderen"].includes(veld)) this._teken();
       };
     });
     this._grafieken.forEach((g, n) => this._koppelGrafiek(g, n));
@@ -239,6 +256,15 @@ class EnergiepilotCard extends HTMLElement {
       return this._teken();
     }
     if (actie === "bewaar") return this._bewaar();
+    if (wat.startsWith("blok")) {
+      const b = (this._form.blokken ||= []);
+      const n = Number(wie);
+      if (wat === "blokbij") b.push({ ...LEEG_BLOK });
+      if (wat === "blokseizoen") b.push(...SEIZOENEN.map((x) => ({ ...LEEG_BLOK, ...x })));
+      if (wat === "blokweg") b.splice(n, 1);
+      if (wat === "blokop") b.splice(n - 1, 0, ...b.splice(n, 1));
+      return this._teken();
+    }
     if (wat === "wis") {
       if (!confirm("Deze periode verwijderen? De bedragen van die tijd vervallen; het verbruik blijft.")) return;
       return this._beheer({ type: "energiepilot/tarief_wis", tarief_id: Number(wie) });
@@ -276,6 +302,8 @@ class EnergiepilotCard extends HTMLElement {
         ? { wat: "tarief", ...t.gegevens, soort: t.soort, naam: t.naam, id: kopie ? null : t.id, van: kopie ? "" : t.van, tot: kopie ? "" : t.tot || "" }
         : { wat: "tarief", soort: wat, naam: "", van: "", tot: "", vorm: "vast", btw: 21, dal_vanaf: "23", contractstart: "", salderen: false };
     }
+    // Eigen kopie: annuleren mag de bewaarde blokken niet veranderen.
+    if (this._form.blokken) this._form.blokken = this._form.blokken.map((b) => ({ ...LEEG_BLOK, ...b }));
     this._teken();
     this.shadowRoot.querySelector("form")?.scrollIntoView({ block: "nearest" });
   }
@@ -295,12 +323,26 @@ class EnergiepilotCard extends HTMLElement {
   }
 
   _veld([naam, label, soort]) {
-    const v = this._form[naam] ?? "";
+    if (soort === "blokken") return this._blokken();
+    const [veld, nr, deel] = naam.split(".");
+    const v = (deel ? this._form[veld][nr][deel] : this._form[veld]) ?? "";
     if (Array.isArray(soort))
       return `<label>${label}<select data-veld="${naam}">${soort.map(([w, n]) => `<option value="${w}" ${String(v) === w ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
     if (soort === "vink") return `<label class="vink"><input type="checkbox" data-veld="${naam}" ${v ? "checked" : ""}>${label}</label>`;
     const type = soort === "datum" ? "date" : soort === "maand" ? "month" : "text";
-    return `<label>${label}<input type="${type}" data-veld="${naam}" value="${veilig(v)}" ${soort === "getal" ? 'inputmode="decimal"' : soort === "dagmaand" ? 'placeholder="27-07"' : ""}></label>`;
+    return `<label>${label}<input type="${type}" data-veld="${naam}" value="${veilig(v)}" ${soort === "getal" ? 'inputmode="decimal"' : soort === "dagmaand" ? 'placeholder="27-07"' : soort === "klok" ? 'placeholder="12:00"' : ""}></label>`;
+  }
+
+  _blokken() {
+    const rijen = this._form.blokken || [];
+    return `<div class="blokken"><div class="klein">Tijdblokken: past een moment in meer blokken, dan geldt het bovenste. Periode als dag-maand, leeg is het hele jaar. Terugleverkosten leeg: die van hierboven.</div>
+      ${rijen.map((_, n) => `<fieldset><legend>Blok ${n + 1}</legend><div class="velden">${[
+        ["begin", "Periode vanaf", "dagmaand"], ["eind", "Periode tot en met", "dagmaand"], ["dagen", "Dagen", BLOKDAGEN],
+        ["van", "Van (uur)", "klok"], ["tot", "Tot (uur)", "klok"], ["prijs", "Prijs per kWh", "getal"],
+        ["terugleverkosten", "Terugleverkosten", "getal"],
+      ].map(([k, l, s]) => this._veld([`blokken.${n}.${k}`, l, s])).join("")}</div>
+        <div class="groep">${n ? this._knop(`blokop:${n}`, "Omhoog") : ""}${this._knop(`blokweg:${n}`, "Verwijder")}</div></fieldset>`).join("")}
+      <div class="groep">${this._knop("blokbij", "Tijdblok toevoegen")}${rijen.length ? "" : this._knop("blokseizoen", "Voorbeeld zomer en winter")}</div></div>`;
   }
 
   _formulier(kop, velden) {
@@ -318,6 +360,10 @@ class EnergiepilotCard extends HTMLElement {
       if (t.soort === "warmte") return `${euro(x.prijs_per_gj)} per GJ`;
       if (x.vorm === "vast") return `${euro(x.prijs, 3)} per kWh`;
       if (x.vorm === "dubbel") return `${euro(x.prijs_normaal, 3)} / ${euro(x.prijs_dal, 3)}`;
+      if (x.vorm === "blokken") {
+        const p = [x.prijs, ...x.blokken.map((b) => b.prijs)];
+        return `${euro(Math.min(...p), 3)} tot ${euro(Math.max(...p), 3)}`;
+      }
       return `beurs + ${euro(x.opslag, 3)}`;
     };
     const lijst = (soort, kop) => {
@@ -335,13 +381,14 @@ class EnergiepilotCard extends HTMLElement {
       const velden = [["naam", "Naam", "tekst"], ["van", "Vanaf", "datum"], ["tot", "Tot en met (leeg = loopt door)", "datum"]];
       if (f.soort === "warmte") velden.push(["prijs_per_gj", "Prijs per GJ (met btw)", "getal"], ["vast_per_maand", "Vaste kosten per maand", "getal"]);
       else {
-        velden.push(["vorm", "Soort", [["vast", "Vast"], ["dubbel", "Vast, normaal en dal"], ["dynamisch", "Dynamisch"]]], ...STROOM[f.vorm],
+        velden.push(["vorm", "Soort", [["vast", "Vast"], ["dubbel", "Vast, normaal en dal"], ["blokken", "Vast, eigen tijdblokken"], ["dynamisch", "Dynamisch"]]], ...STROOM[f.vorm],
           ["vergoeding", f.vorm === "dynamisch" ? "Terugleveren: opslag op de beursprijs" : "Terugleververgoeding per kWh", "getal"],
           ["terugleverkosten", "Terugleverkosten per kWh", "getal"],
           ["vast_per_maand", "Vaste kosten per maand", "getal"],
           ["vermindering_per_jaar", "Vermindering energiebelasting per jaar (met btw)", "getal"],
           ["salderen", "Salderen (tot 2027)", "vink"]);
         if (f.salderen) velden.push(["contractstart", "Begin contract, dag-maand (leeg = Vanaf)", "dagmaand"]);
+        if (f.vorm === "blokken") velden.push(["blokken", "", "blokken"]);
       }
       form = this._formulier(f.id ? "Periode wijzigen" : "Nieuwe periode", velden);
     }
@@ -637,6 +684,10 @@ const STIJL = `
   label.vink { flex-direction: row; align-items: center; }
   input, select { font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--card-background-color, #fff);
     border: 1px solid var(--divider-color, #ddd); border-radius: 8px; padding: 7px 8px; min-width: 0; }
+  .blokken { grid-column: 1 / -1; }
+  fieldset { margin: 10px 0; border: 1px solid var(--divider-color, #ddd); border-radius: 12px; padding: 4px 12px 10px; min-width: 0; }
+  fieldset .velden { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); align-items: end; margin: 4px 0 8px; }
+  legend { padding: 0 6px; font-weight: 500; }
   .fout { color: var(--error-color, #db4437); }
   td button { padding: 2px 10px; margin-left: 4px; font-size: .85em; }
   :host([smal]) .stapel, :host([smal]) .stapel tbody { display: block; width: 100%; }

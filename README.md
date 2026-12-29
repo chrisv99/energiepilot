@@ -75,11 +75,12 @@ onderdelen zijn niet nodig.
 Vul na het installeren in de kaart je tarieven in; zonder tarief zijn alleen
 kWh te zien.
 
-- **Tarieven:** per periode voor stroom (vast, normaal en dal, of dynamisch) en stadsverwarming (per GJ), met vaste kosten, vermindering energiebelasting (per jaar, verrekend per dag) en terugleververgoeding. Een nieuwe periode sluit de vorige af.
+- **Tarieven:** per periode voor stroom (vast, normaal en dal, eigen tijdblokken, of dynamisch) en stadsverwarming (per GJ), met vaste kosten, vermindering energiebelasting (per jaar, verrekend per dag) en terugleververgoeding. Een nieuwe periode sluit de vorige af.
+- **Tijdblokken:** voor vaste contracten met prijzen per dagdeel of seizoen. Per blok vul je de uren, de dagen (alle, maandag t/m vrijdag, weekend, of weekend en feestdagen), de periode van het jaar en de prijs in. Past een moment in meer blokken, dan geldt het bovenste; buiten de blokken geldt de gewone prijs. *Voorbeeld zomer en winter* vult een indeling met zes prijzen vast in.
 - **Meterstanden:** stand of maandverbruik van de stadsverwarming in GJ. Warmte is alleen per maand en jaar te zien.
 - **Bedragen** worden steeds opnieuw berekend; een tarief achteraf wijzigen verandert de bedragen en niet het verbruik.
 - **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.
-- **Salderen** (tot 2027) wordt verrekend vanaf het begin van het contract, per contractjaar. Dat is de begindatum van de periode, of een ingevulde dag en maand als de prijs tijdens het contract wijzigde. Dag- en maandbedragen zijn dan een benadering.
+- **Salderen** (tot 2027) wordt verrekend vanaf het begin van het contract, per contractjaar. Dat is de begindatum van de periode, of een ingevulde dag en maand als de prijs tijdens het contract wijzigde. Bij meer tarieven valt teruglevering eerst weg tegen afname in hetzelfde tarief; een overschot gaat naar verhouding af van de afname in de andere tarieven. Dag- en maandbedragen zijn dan een benadering.
 - **Dynamisch:** beursprijzen worden bewaard vanaf de installatie. Voor eerdere dagen is er geen prijs, en dat staat erbij.
 - Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
 

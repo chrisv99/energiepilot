@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 (30 december 2026)
+
+- Nieuwe tariefsoort: vast met eigen tijdblokken, met per blok de uren, de dagen, de periode van het jaar en de prijs
+- Salderen per tarief bij normaal en dal en bij tijdblokken: teruglevering valt eerst weg tegen afname in hetzelfde tarief, een overschot daarna tegen de andere tarieven
+
 ## 0.4.3 (30 december 2026)
 
 - Kleuren bij de kerncijfers bovenin: kosten rood, opbrengst groen, en een eigen kleur voor verbruik, net, zon en batterij

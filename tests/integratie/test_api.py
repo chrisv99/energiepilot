@@ -62,6 +62,22 @@ async def test_tarief_warmte_en_kosten(huis, hass, hass_ws_client):
     r = (await stuur(**vraag, per="dag"))["result"]
     assert r["warmte"][0] is None or r["warmte"][0]["gj"] == 0
 
+    # Een tarief met tijdblokken komt heel terug en geeft de prijs van het blok.
+    blok = {"van": "00:00", "tot": "24:00", "dagen": "alle", "prijs": "0,20"}
+    g = {"vorm": "blokken", "prijs": 0.9, "blokken": [blok]}
+    laatste = (await stuur(type="energiepilot/beheer"))["result"]["tarieven"]
+    eerste = next(x for x in laatste if x["van"] <= dag and x["soort"] == "stroom")
+    r = await stuur(type="energiepilot/tarief_zet", tarief={**eerste, "gegevens": g})
+    bewaard = next(x for x in r["result"]["tarieven"] if x["id"] == eerste["id"])
+    assert bewaard["gegevens"]["blokken"] == [{**blok, "prijs": 0.2}]
+    r = (await stuur(**vraag, per="uur"))["result"]
+    assert sum(k["inkoop"] for k in r["kosten"] if k) == pytest.approx(
+        netto * 0.2, abs=1e-3
+    )
+    kapot = {**eerste, "gegevens": {**g, "blokken": [{**blok, "van": "x"}]}}
+    fout = await stuur(type="energiepilot/tarief_zet", tarief=kapot)
+    assert fout["error"]["message"].startswith("Blok 1:")
+
     r = (await stuur(type="energiepilot/beheer"))["result"]
     for x in r["tarieven"]:
         r = (await stuur(type="energiepilot/tarief_wis", tarief_id=x["id"]))["result"]

@@ -9,10 +9,12 @@ from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
+from functools import cache
 from typing import Any
 
 SOORTEN = ("stroom", "warmte")
-STROOM_TARIEVEN = ("vast", "dubbel", "dynamisch")
+STROOM_TARIEVEN = ("vast", "dubbel", "blokken", "dynamisch")
+BLOKDAGEN = ("alle", "week", "weekend", "weekend_feest")
 # Salderen stopt voor iedereen op deze dag.
 EINDE_SALDEREN = date(2027, 1, 1)
 DAGEN_PER_JAAR = 365
@@ -33,6 +35,46 @@ def _getal(g: dict, naam: str, verplicht: bool = False) -> float:
         return float(str(x).replace(",", "."))
     except ValueError:
         raise Fout(f"{naam.replace('_', ' ')} is geen getal") from None
+
+
+def _dagmaand(x: Any, wat: str) -> str:
+    try:
+        dag, maand = map(int, str(x).strip().replace("/", "-").split("-"))
+        date(2000, maand, dag)
+    except ValueError:
+        raise Fout(f"Vul {wat} in als dag-maand, zoals 27-07") from None
+    return f"{dag:02d}-{maand:02d}"
+
+
+def _kloktijd(x: Any) -> str:
+    try:
+        uur, minuut = map(int, str(x).strip().replace(".", ":").split(":"))
+    except ValueError:
+        raise Fout("Vul de uren van een tijdblok in als 12:00") from None
+    if not (0 <= uur < 24 and minuut in (0, 15, 30, 45)) and (uur, minuut) != (24, 0):
+        raise Fout("De uren van een tijdblok moeten op een heel kwartier vallen")
+    return f"{uur:02d}:{minuut:02d}"
+
+
+def _controleer_blok(b: dict[str, Any]) -> dict[str, Any]:
+    uit: dict[str, Any] = {
+        "van": _kloktijd(b.get("van")),
+        "tot": _kloktijd(b.get("tot")),
+        "dagen": b.get("dagen") or "alle",
+        "prijs": _getal(b, "prijs", True),
+    }
+    if uit["dagen"] not in BLOKDAGEN:
+        raise Fout("Kies de dagen van het tijdblok")
+    begin, eind = (str(b.get(k) or "").strip() for k in ("begin", "eind"))
+    if bool(begin) != bool(eind):
+        raise Fout("Vul bij een tijdblok het begin én het einde van de periode in")
+    if begin:
+        uit["begin"] = _dagmaand(begin, "het begin van de periode")
+        uit["eind"] = _dagmaand(eind, "het einde van de periode")
+    # Leeg is iets anders dan 0: dan gelden de kosten van het tarief zelf.
+    if b.get("terugleverkosten") not in (None, ""):
+        uit["terugleverkosten"] = _getal(b, "terugleverkosten")
+    return uit
 
 
 def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, Any]:
@@ -64,6 +106,19 @@ def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, A
             uit["prijs_normaal"] = _getal(g, "prijs_normaal", True)
             uit["prijs_dal"] = _getal(g, "prijs_dal", True)
             uit["dal_vanaf"] = 21 if str(g.get("dal_vanaf")) == "21" else 23
+        elif vorm == "blokken":
+            uit["prijs"] = _getal(g, "prijs", True)
+            blokken = g.get("blokken") or []
+            if not blokken:
+                raise Fout("Voeg minstens één tijdblok toe")
+            if len(blokken) > 24:
+                raise Fout("Te veel tijdblokken")
+            uit["blokken"] = []
+            for n, b in enumerate(blokken, 1):
+                try:
+                    uit["blokken"].append(_controleer_blok(b))
+                except Fout as fout:
+                    raise Fout(f"Blok {n}: {fout}") from None
         else:
             uit["opslag"] = _getal(g, "opslag", True)
             uit["energiebelasting"] = _getal(g, "energiebelasting", True)
@@ -76,14 +131,7 @@ def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, A
             raise Fout("De vermindering lijkt te hoog; staat de komma goed?")
         uit["salderen"] = bool(g.get("salderen"))
         if uit["salderen"] and (start := str(g.get("contractstart") or "").strip()):
-            try:
-                dag, maand = map(int, start.replace("/", "-").split("-"))
-                date(2000, maand, dag)
-            except ValueError:
-                raise Fout(
-                    "Vul het begin van het contract in als dag-maand, zoals 27-07"
-                ) from None
-            uit["contractstart"] = f"{dag:02d}-{maand:02d}"
+            uit["contractstart"] = _dagmaand(start, "het begin van het contract")
     for a in anderen:
         if a["soort"] != soort or a.get("id") == t.get("id"):
             continue
@@ -124,21 +172,70 @@ def _pasen(jaar: int) -> date:
     return date(jaar, maand, (h + m - 7 * n + 33 * maand + 19) % 32)
 
 
+@cache
+def _feestdagen(jaar: int) -> frozenset[date]:
+    pasen = _pasen(jaar)
+    koningsdag = date(jaar, 4, 27)
+    if koningsdag.weekday() == 6:
+        koningsdag -= timedelta(days=1)
+    return frozenset(
+        {
+            date(jaar, 1, 1),
+            koningsdag,
+            date(jaar, 12, 25),
+            date(jaar, 12, 26),
+            *(pasen + timedelta(days=n) for n in (1, 39, 50)),
+        }
+    )
+
+
 def is_dal(t: datetime, dal_vanaf: int) -> bool:
     """Nacht, weekend of landelijke feestdag."""
     if t.hour < 7 or t.hour >= dal_vanaf or t.weekday() >= 5:
         return True
-    d, pasen = t.date(), _pasen(t.year)
-    koningsdag = date(t.year, 4, 27)
-    if koningsdag.weekday() == 6:
-        koningsdag -= timedelta(days=1)
-    return d in {
-        date(t.year, 1, 1),
-        koningsdag,
-        date(t.year, 12, 25),
-        date(t.year, 12, 26),
-        *(pasen + timedelta(days=n) for n in (1, 39, 50)),
-    }
+    return t.date() in _feestdagen(t.year)
+
+
+def _in_blok(b: dict[str, Any], t: datetime) -> bool:
+    if b.get("begin"):
+        # Als maand-dag zijn datums als tekst te vergelijken.
+        nu = f"{t.day:02d}-{t.month:02d}"
+        nu, begin, eind = (x[3:] + x[:2] for x in (nu, b["begin"], b["eind"]))
+        if not (begin <= nu <= eind if begin <= eind else nu >= begin or nu <= eind):
+            return False
+    weekend = t.weekday() >= 5
+    if b["dagen"] == "week" and weekend:
+        return False
+    if b["dagen"] == "weekend" and not weekend:
+        return False
+    if (
+        b["dagen"] == "weekend_feest"
+        and not weekend
+        and t.date() not in _feestdagen(t.year)
+    ):
+        return False
+    van, tot, klok = b["van"], b["tot"], f"{t.hour:02d}:{t.minute:02d}"
+    if tot == "00:00":
+        tot = "24:00"
+    # Een blok mag over middernacht lopen; begin gelijk aan einde is de hele dag.
+    return van <= klok < tot if van < tot else klok >= van or klok < tot
+
+
+def _vaste_prijs(g: dict, t: datetime) -> tuple[str, float | None, float]:
+    """(tarief, inkoopprijs, terugleverkosten); bij dynamisch is er geen prijs."""
+    kosten = g["terugleverkosten"]
+    if g["vorm"] == "vast":
+        return "enkel", g["prijs"], kosten
+    if g["vorm"] == "dubbel":
+        naam = "dal" if is_dal(t, g["dal_vanaf"]) else "normaal"
+        return naam, g[f"prijs_{naam}"], kosten
+    if g["vorm"] == "blokken":
+        # Het eerste blok dat past geldt; buiten de blokken de gewone prijs.
+        for i, b in enumerate(g["blokken"]):
+            if _in_blok(b, t):
+                return f"blok{i}", b["prijs"], b.get("terugleverkosten", kosten)
+        return "anders", g["prijs"], kosten
+    return "enkel", None, kosten
 
 
 class Markt:
@@ -162,6 +259,7 @@ class Prijs:
     vergoeding: float  # € per teruggeleverde kWh zonder salderen
     kosten: float  # terugleverkosten per kWh
     salderen: bool
+    tarief: str = "enkel"  # waarbinnen gesaldeerd wordt, zoals normaal of dal
 
 
 def prijs_op(
@@ -172,11 +270,8 @@ def prijs_op(
     if g is None:
         return None
     vergoeding = g["vergoeding"]
-    if g["vorm"] == "vast":
-        p = g["prijs"]
-    elif g["vorm"] == "dubbel":
-        p = g["prijs_dal" if is_dal(t, g["dal_vanaf"]) else "prijs_normaal"]
-    else:
+    naam, p, terugleverkosten = _vaste_prijs(g, t)
+    if p is None:
         # Een uurblok uit de historie krijgt het gemiddelde van zijn kwartieren.
         delen = [markt.op(ts + i) for i in range(0, duur, 900)]
         delen = [x for x in delen if x is not None]
@@ -189,8 +284,9 @@ def prijs_op(
     return Prijs(
         p,
         vergoeding,
-        g["terugleverkosten"],
+        terugleverkosten,
         g["salderen"] and t.date() < EINDE_SALDEREN,
+        naam,
     )
 
 
@@ -254,9 +350,84 @@ def contractjaar(tarieven: list[dict], d: date) -> tuple[date, date] | None:
     return begin, eind
 
 
-def saldeerdeel(ingekocht: float, teruggeleverd: float) -> float:
-    """Welk deel van de teruglevering tegen de inkoopprijs wegvalt."""
-    return 1.0 if teruggeleverd <= 0 else min(1.0, ingekocht / teruggeleverd)
+@dataclass(frozen=True)
+class Saldo:
+    """Wat een teruggeleverde kWh in een tarief waard is door het salderen."""
+
+    eigen: float = 1.0  # deel dat wegvalt tegen de prijs van dat moment
+    elders: float = 0.0  # euro per kWh door wegstrepen tegen andere tarieven
+    rest: float = 0.0  # deel dat de vergoeding krijgt
+
+
+def verdeel_saldo(
+    ingekocht: dict[str, float],
+    teruggeleverd: dict[str, float],
+    prijzen: dict[str, float],
+) -> dict[str, Saldo]:
+    """Saldo per tarief. `prijzen` is de gemiddelde inkoopprijs per tarief.
+
+    Teruglevering valt eerst weg tegen afname in hetzelfde tarief. Een overschot
+    gaat naar verhouding af van wat in de andere tarieven nog open staat; wat dan
+    overblijft krijgt de vergoeding.
+    """
+    uit = {n: v for n, v in teruggeleverd.items() if v > 0}
+    overschot = {n: max(v - ingekocht.get(n, 0.0), 0.0) for n, v in uit.items()}
+    tekort = {
+        n: v - uit.get(n, 0.0)
+        for n, v in ingekocht.items()
+        if v > uit.get(n, 0.0) and n in prijzen
+    }
+    ruimte, te_verdelen = sum(tekort.values()), sum(overschot.values())
+    dekking = prijs = 0.0
+    if ruimte > 0 and te_verdelen > 0:
+        dekking = min(1.0, ruimte / te_verdelen)
+        prijs = sum(v * prijzen[n] for n, v in tekort.items()) / ruimte
+    return {
+        n: Saldo(
+            1 - overschot[n] / v,
+            overschot[n] / v * dekking * prijs,
+            overschot[n] / v * (1 - dekking),
+        )
+        for n, v in uit.items()
+    }
+
+
+def saldering(
+    blokken: dict[tuple[int, int], dict[str, float]], tarieven: list[dict], tz: tzinfo
+) -> tuple[dict[str, Saldo], dict[str, Saldo]]:
+    """Saldo per tarief over een heel contractjaar, met en zonder batterij."""
+    stroom_ = sorted((t for t in tarieven if t["soort"] == "stroom"), key=_van)
+    kwh: list[dict[str, float]] = [{}, {}, {}, {}]
+    euro: list[dict[str, float]] = [{}, {}]
+    for (ts, _), w in sorted(blokken.items()):
+        t = datetime.fromtimestamp(ts, tz)
+        iso = t.date().isoformat()
+        # Ontbreekt de prijs van het begin van het contract, dan telt de indeling
+        # van de eerstvolgende periode.
+        g = tarief_op(stroom_, "stroom", t.date()) or next(
+            (x["gegevens"] for x in stroom_ if x["van"] > iso), None
+        )
+        naam, prijs = "enkel", None
+        if g:
+            naam, prijs, _ = _vaste_prijs(g, t)
+        paar = ((w.get("net_in", 0.0), w.get("net_uit", 0.0)), zonder_batterij(w))
+        for i, (in_, uit) in enumerate(paar):
+            kwh[2 * i][naam] = kwh[2 * i].get(naam, 0.0) + in_
+            kwh[2 * i + 1][naam] = kwh[2 * i + 1].get(naam, 0.0) + uit
+            if prijs is not None:
+                euro[i][naam] = euro[i].get(naam, 0.0) + in_ * prijs
+    uit = []
+    for i in (0, 1):
+        ingekocht, terug = kwh[2 * i], kwh[2 * i + 1]
+        gemiddeld = {
+            n: e / ingekocht[n] if ingekocht[n] else 0.0 for n, e in euro[i].items()
+        }
+        uit.append(verdeel_saldo(ingekocht, terug, gemiddeld))
+    return uit[0], uit[1]
+
+
+def _van(t: dict) -> str:
+    return t["van"]
 
 
 def zonder_batterij(w: dict[str, float]) -> tuple[float, float]:
@@ -268,11 +439,11 @@ def zonder_batterij(w: dict[str, float]) -> tuple[float, float]:
     return max(g, 0.0), max(-g, 0.0)
 
 
-def bedragen(p: Prijs, kwh_in: float, kwh_uit: float, deel: float) -> tuple:
+def bedragen(p: Prijs, kwh_in: float, kwh_uit: float, saldo: Saldo) -> tuple:
     """(inkoop, teruglevering) in euro's."""
     waarde = p.vergoeding
     if p.salderen:
-        waarde = deel * p.inkoop + (1 - deel) * p.vergoeding
+        waarde = saldo.eigen * p.inkoop + saldo.elders + saldo.rest * p.vergoeding
     return kwh_in * p.inkoop, -kwh_uit * (waarde - p.kosten)
 
 
@@ -308,14 +479,14 @@ def stroom(
     dagen: Iterable[date],
     tarieven: list[dict],
     markt: Markt,
-    delen: dict[date, tuple[float, float]],
+    saldi: dict[date, tuple[dict[str, Saldo], dict[str, Saldo]]],
     tz: tzinfo,
 ) -> list[dict[str, Any]]:
     """Kosten per staaf.
 
     `blokken` is (begin, duur) → kWh per sleutel. `dagen` zijn de dagen waarvoor
-    vaste kosten gelden. `delen` geeft per begin van een contractjaar het
-    saldeerdeel met en zonder batterij.
+    vaste kosten gelden. `saldi` geeft per begin van een contractjaar het
+    saldo per tarief, met en zonder batterij.
     """
     uit = [_leeg() for _ in grenzen[:-1]]
     for (ts, duur), w in sorted(blokken.items()):
@@ -328,12 +499,14 @@ def stroom(
             v["zonder_prijs"] += net_in + net_uit
             continue
         jaar = contractjaar(tarieven, datetime.fromtimestamp(ts, tz).date())
-        deel, deel0 = delen.get(jaar[0], (1.0, 1.0)) if jaar else (1.0, 1.0)
-        inkoop, terug = bedragen(p, net_in, net_uit, deel)
+        met, zonder = saldi.get(jaar[0], ({}, {})) if jaar else ({}, {})
+        inkoop, terug = bedragen(p, net_in, net_uit, met.get(p.tarief, Saldo()))
         v["bekend"] = True
         v["inkoop"] += inkoop
         v["teruglevering"] += terug
-        v["zonder"] += sum(bedragen(p, *zonder_batterij(w), deel0))
+        v["zonder"] += sum(
+            bedragen(p, *zonder_batterij(w), zonder.get(p.tarief, Saldo()))
+        )
         v["gekocht"] += net_in
         v["prijzen"].append(p.inkoop)
         for k, kwh in w.items():

@@ -23,28 +23,22 @@ def _blokken(rijen: list[dict]) -> dict[tuple[int, int], dict[str, float]]:
     return uit
 
 
-def _saldeerdelen(
+def _saldi(
     db: Database, tarieven: list[dict], van: date, tot: date, tz: tzinfo
-) -> dict[date, tuple[float, float]]:
-    """Saldeerdeel met en zonder batterij, per contractjaar in de periode."""
+) -> dict[date, tuple[dict[str, kosten.Saldo], dict[str, kosten.Saldo]]]:
+    """Saldo met en zonder batterij, per contractjaar in de periode."""
     jaren = set()
     d = van
     while d <= tot:
         if j := kosten.contractjaar(tarieven, d):
             jaren.add(j)
         d += timedelta(days=1)
-    uit = {}
-    for begin, eind in jaren:
-        som = [0.0, 0.0, 0.0, 0.0]
-        for w in _blokken(db.verbruik(_ts(begin, tz), _ts(eind, tz))).values():
-            waarden = (
-                w.get("net_in", 0.0),
-                w.get("net_uit", 0.0),
-                *kosten.zonder_batterij(w),
-            )
-            som = [a + b for a, b in zip(som, waarden, strict=True)]
-        uit[begin] = (kosten.saldeerdeel(*som[:2]), kosten.saldeerdeel(*som[2:]))
-    return uit
+    return {
+        begin: kosten.saldering(
+            _blokken(db.verbruik(_ts(begin, tz), _ts(eind, tz))), tarieven, tz
+        )
+        for begin, eind in jaren
+    }
 
 
 def rapport(
@@ -74,7 +68,7 @@ def rapport(
         dagen,
         tarieven,
         markt,
-        _saldeerdelen(db, tarieven, van, tot, tz),
+        _saldi(db, tarieven, van, tot, tz),
         tz,
     )
     # Bij een dag in uren of kwartieren staan de vaste kosten los van de staven.

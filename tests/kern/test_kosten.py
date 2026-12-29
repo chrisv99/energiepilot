@@ -52,13 +52,18 @@ def test_salderen_stopt_in_2027():
     assert reken(t, w)["totaal"] == pytest.approx(-0.04)
 
 
+HALF = {date(2026, 3, 1): ({"enkel": k.Saldo(0.5, 0, 0.5)}, {})}
+
+
 def test_salderen_met_overschot():
     t = [tarief(salderen=True, contractstart="01-03")]
-    r = reken(t, {"net_uit": 1}, "2026-03-03T12:00", {date(2026, 3, 1): (0.5, 0.5)})
+    r = reken(t, {"net_uit": 1}, "2026-03-03T12:00", HALF)
     assert r["totaal"] == pytest.approx(-(0.5 * 0.30 + 0.5 * 0.05))
     assert k.contractjaar(t, date(2026, 2, 1)) == (date(2025, 3, 1), date(2026, 3, 1))
-    assert k.saldeerdeel(10, 40) == 0.25
-    assert k.saldeerdeel(10, 0) == 1
+    # Eén tarief: er is geen ander tarief om het overschot van af te trekken.
+    saldo = k.verdeel_saldo({"enkel": 10}, {"enkel": 40}, {"enkel": 0.3})
+    assert saldo == {"enkel": k.Saldo(0.25, 0, 0.75)}
+    assert k.verdeel_saldo({"enkel": 10}, {"enkel": 0}, {"enkel": 0.3}) == {}
 
 
 @pytest.mark.parametrize(
@@ -184,3 +189,119 @@ def test_vermindering_per_dag(vorm):
     # Een tarief van voor dit veld blijft werken.
     del t[0]["gegevens"]["vermindering_per_jaar"]
     assert k.vast_per_dag(t, date(2027, 3, 3)) == (pytest.approx(1.2), 0.0)
+
+
+def nota(tarieven, blokken, dag="2026-06-01", tot="2026-12-31"):
+    """Totaal over een heel contractjaar, zoals op een jaarnota."""
+    begin, _ = k.contractjaar(tarieven, date.fromisoformat(dag))
+    w = {(ts(t), 900): {"net_in": i, "net_uit": u} for t, i, u in blokken}
+    saldi = {begin: k.saldering(w, tarieven, TZ)}
+    g = [ts("2026-01-01T00:00"), ts("2027-01-01T00:00")]
+    return k.stroom(w, g, [], tarieven, k.Markt(), saldi, TZ)[0]["totaal"]
+
+
+NORMAAL, DAL = "2026-06-02T12:00", "2026-06-02T02:00"
+
+
+def dubbel(**g):
+    g = {"prijs_normaal": 0.30, "prijs_dal": 0.20, "salderen": True, **g}
+    return tarief(vorm="dubbel", **g)
+
+
+@pytest.mark.parametrize(
+    ("normaal", "dal", "bedrag"),
+    [
+        # Alles valt weg binnen het eigen tarief.
+        ((200, 100), (100, 50), 100 * 0.30 + 50 * 0.20),
+        # 200 over in normaal gaat af van de 250 in dal, en andersom.
+        ((100, 300), (250, 0), 50 * 0.20),
+        ((250, 0), (100, 300), 50 * 0.30),
+        # 150 meer teruggeleverd dan afgenomen: daarvoor geldt de vergoeding.
+        ((100, 200), (100, 150), -150 * 0.05),
+        ((100, 300), (150, 100), -150 * 0.05),
+    ],
+)
+def test_dubbeltarief_streept_tarieven_tegen_elkaar_weg(normaal, dal, bedrag):
+    blokken = [(NORMAAL, *normaal), (DAL, *dal)]
+    assert nota([dubbel()], blokken) == pytest.approx(bedrag)
+    # Terugleverkosten gelden voor alles wat er is teruggeleverd.
+    r = nota([dubbel(terugleverkosten=0.01)], blokken)
+    assert r == pytest.approx(bedrag + (normaal[1] + dal[1]) * 0.01)
+
+
+ZOMER = {"begin": "1-4", "eind": "30-9"}
+SEIZOEN = [
+    {**ZOMER, "dagen": "weekend_feest", "van": "12:00", "tot": "16:00", "prijs": 0.12},
+    {**ZOMER, "dagen": "week", "van": "12:00", "tot": "16:00", "prijs": 0.18},
+    {**ZOMER, "dagen": "alle", "van": "00:00", "tot": "24:00", "prijs": 0.29},
+    {"dagen": "alle", "van": "12:00", "tot": "16:00", "prijs": "0,26"},
+    {"dagen": "alle", "van": "01:00", "tot": "06:00", "prijs": 0.24},
+]
+
+
+def seizoen(**g):
+    return tarief(vorm="blokken", prijs=0.32, blokken=SEIZOEN, **g)
+
+
+@pytest.mark.parametrize(
+    ("wanneer", "prijs"),
+    [
+        ("2026-06-06T12:00", 0.12),  # zaterdag
+        ("2026-05-25T15:45", 0.12),  # tweede pinksterdag
+        ("2026-06-02T12:00", 0.18),
+        ("2026-06-02T16:00", 0.29),
+        ("2026-06-02T02:00", 0.29),
+        ("2026-04-01T00:00", 0.29),
+        ("2026-03-31T23:45", 0.32),
+        ("2026-09-30T23:45", 0.29),
+        ("2026-10-01T00:00", 0.32),
+        ("2026-12-05T12:00", 0.26),
+        ("2026-12-05T01:00", 0.24),
+        ("2026-12-05T06:00", 0.32),
+    ],
+)
+def test_seizoenstarief(wanneer, prijs):
+    p = k.prijs_op([seizoen()], k.Markt(), ts(wanneer), 900, TZ)
+    assert p.inkoop == prijs
+
+
+def test_blok_over_middernacht_en_jaarwisseling():
+    b = {"begin": "01-10", "eind": "31-03", "van": "23:00", "tot": "07:00"}
+    b |= {"prijs": 0.1, "terugleverkosten": 0}
+    t = [tarief(vorm="blokken", blokken=[b], terugleverkosten=0.02)]
+    for wanneer, raak in (
+        ("2026-12-31T23:00", True),
+        ("2026-01-01T06:45", True),
+        ("2026-01-01T07:00", False),
+        ("2026-07-01T23:30", False),
+    ):
+        p = k.prijs_op(t, k.Markt(), ts(wanneer), 900, TZ)
+        assert (p.inkoop, p.kosten) == ((0.1, 0) if raak else (0.3, 0.02))
+
+
+def test_salderen_verdeelt_over_andere_tijdblokken():
+    """Overschot in de zomermiddag gaat naar rato van de andere blokken af."""
+    b = [("2026-06-02T12:00", 0, 100), ("2026-06-02T18:00", 100, 0)]
+    b += [("2026-12-02T18:00", 300, 0)]
+    r = nota([seizoen(salderen=True)], b)
+    assert r == pytest.approx(75 * 0.29 + 225 * 0.32)
+
+
+@pytest.mark.parametrize(
+    "fout",
+    [
+        {"van": "12:10"},
+        {"tot": "25:00"},
+        {"van": ""},
+        {"prijs": ""},
+        {"dagen": "ooit"},
+        {"begin": "01-04"},
+        {"begin": "31-02", "eind": "01-04"},
+    ],
+)
+def test_onjuist_tijdblok_geweigerd(fout):
+    with pytest.raises(k.Fout):
+        b = {"van": "1:00", "tot": "6:00", "prijs": 1} | fout
+        tarief(vorm="blokken", blokken=[b])
+    with pytest.raises(k.Fout, match="minstens"):
+        tarief(vorm="blokken", blokken=[])
