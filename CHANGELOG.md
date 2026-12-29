@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 (29 december 2026)
+
+- Tarieven per periode: vast, vast met normaal en dal, of dynamisch; achteraf te wijzigen
+- Kosten en inkoopprijs in de kaart, met salderen over het contractjaar tot 2027
+- **Bespaard door batterij**: de rekening met en zonder batterij
+- Stadsverwarming: meterstanden of maandverbruik invoeren, met kosten per maand en jaar
+- Kosten en gemiddelde prijs per apparaat
+- Tabblad met opgevangen afwijkingen
+- Nieuwe opmaak van de kaart, breder dashboard en tegels voor batterij in en uit
+- De database wordt bij de eerste start vanzelf bijgewerkt
+
 ## 0.3.0
 
 - Een eigen dashboard met de kaart Energiepilot: jaar, maand en dag, en per dag in kwartieren, uren of dagdelen.

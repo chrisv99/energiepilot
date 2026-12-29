@@ -6,9 +6,10 @@ views:
   icon: mdi:chart-bar
   path: overzicht
   type: sections
-  max_columns: 1
+  max_columns: 3
   sections:
-  - cards:
+  - column_span: 3
+    cards:
     - type: custom:energiepilot-card
       grid_options:
         columns: full

@@ -3,11 +3,10 @@
 # Energiepilot
 
 Home Assistant-integratie die het verbruik van net, zon, batterij en losse
-apparaten per kwartier meet, blijvend bewaart en toont van jaar tot kwartier.
+apparaten per kwartier meet, blijvend bewaart en toont van jaar tot kwartier,
+met prijzen, kosten en stadsverwarming.
 
-[Installeren](#installeren) · [Werking](#werking) · [Dashboard](#dashboard) · [Gegevens](#gegevens) · [Licentie](#licentie)
-
-Prijzen, kosten en stadsverwarming volgen in een latere versie.
+[Installeren](#installeren) · [Werking](#werking) · [Dashboard](#dashboard) · [Tarieven en kosten](#tarieven-en-kosten) · [Gegevens](#gegevens) · [Licentie](#licentie)
 
 ## Installeren
 
@@ -61,13 +60,30 @@ maand, dag, uur of kwartier.
 ## Dashboard
 
 - Jaar, maand en dag; tik of klik op een staaf om in te zoomen. Een dag is te zien in kwartieren, uren of dagdelen.
-- Verbruik, van het net, teruglevering en zonopwek als kerncijfers.
+- Tegels met kosten, bespaard door batterij, verbruik, van het net, teruglevering, zonopwek en batterij in en uit.
+- Uitklapbaar een tabel met alle waarden.
 - Grafiek met eigen zon, batterij en net; wat geschat is, is gearceerd.
-- Per apparaat het verbruik en het aandeel.
+- Grafieken met inkoopprijs, kosten stroom, bespaard door batterij en kosten stadsverwarming.
+- Per apparaat het verbruik, het aandeel, de gemiddelde prijs en de kosten.
 
 Dagen van vóór de installatie hebben uurwaarden en dus geen kwartieren. De
 kaart is ook los te gebruiken als `custom:energiepilot-card`; andere
 onderdelen zijn niet nodig.
+
+## Tarieven en kosten
+
+Vul na het installeren in de kaart je tarieven in; zonder tarief zijn alleen
+kWh te zien.
+
+- **Tarieven:** per periode voor stroom (vast, normaal en dal, of dynamisch) en stadsverwarming (per GJ), met vaste kosten en terugleververgoeding. Een nieuwe periode sluit de vorige af.
+- **Meterstanden:** stand of maandverbruik van de stadsverwarming in GJ. Warmte is alleen per maand en jaar te zien.
+- **Bedragen** worden steeds opnieuw berekend; een tarief achteraf wijzigen verandert de bedragen en niet het verbruik.
+- **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.
+- **Salderen** (tot 2027) wordt over het contractjaar verrekend; dag- en maandbedragen zijn dan een benadering.
+- **Dynamisch:** beursprijzen worden bewaard vanaf de installatie. Voor eerdere dagen is er geen prijs, en dat staat erbij.
+- Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
+
+Alleen een beheerder kan tarieven en standen wijzigen.
 
 ## Gegevens
 

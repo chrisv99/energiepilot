@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +18,35 @@ from homeassistant.util.yaml import load_yaml_dict
 import voluptuous as vol
 
 from .const import DOMAIN
-from .kern.reeks import PER, TeVeel, reeks
+from .kern.kosten import Fout, controleer_tarief, controleer_warmte
+from .kern.reeks import PER, TeVeel
+from .opslag import Database
+from .rapport import rapport
 
 MAP = Path(__file__).parent
 DASHBOARD = MAP / "dashboard.yaml"
 SCRIPT = MAP / "frontend" / "energiepilot.js"
 URL = f"/{DOMAIN}/energiepilot.js"
+
+
+def _db(hass: HomeAssistant, connection, msg) -> Database | None:
+    for e in hass.config_entries.async_entries(DOMAIN):
+        if e.state is ConfigEntryState.LOADED:
+            return e.runtime_data.db
+    connection.send_error(msg["id"], "niet_geladen", "Energiepilot is niet geladen")
+    return None
+
+
+async def _antwoord(hass: HomeAssistant, connection, msg, werk) -> None:
+    """Voer `werk(db)` uit buiten de event loop en stuur het resultaat."""
+    if (db := _db(hass, connection, msg)) is None:
+        return
+    try:
+        connection.send_result(msg["id"], await hass.async_add_executor_job(werk, db))
+    except TeVeel:
+        connection.send_error(msg["id"], "periode", "De periode is te lang")
+    except Fout as fout:
+        connection.send_error(msg["id"], "ongeldig", str(fout))
 
 
 @websocket_api.websocket_command(
@@ -35,44 +58,106 @@ URL = f"/{DOMAIN}/energiepilot.js"
     }
 )
 @websocket_api.async_response
-async def ws_reeks(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Geef het verbruik per staaf van een periode."""
-    entries = [
-        e
-        for e in hass.config_entries.async_entries(DOMAIN)
-        if e.state is ConfigEntryState.LOADED
-    ]
-    if not entries:
-        connection.send_error(msg["id"], "niet_geladen", "Energiepilot is niet geladen")
-        return
-    db = entries[0].runtime_data.db
+async def ws_reeks(hass, connection, msg) -> None:
+    """Geef verbruik en kosten per staaf van een periode."""
     van, tot, per = msg["van"], msg["tot"], msg["per"]
     if tot < van:
         connection.send_error(msg["id"], "periode", "tot ligt voor van")
         return
     tz = dt_util.get_default_time_zone()
+    vandaag = dt_util.now().date()
+    await _antwoord(
+        hass, connection, msg, lambda db: rapport(db, van, tot, per, tz, vandaag)
+    )
 
-    def lees() -> dict[str, Any]:
-        begin = dt_util.start_of_local_day(van)
-        eind = dt_util.start_of_local_day(tot + timedelta(days=1))
-        rijen = db.verbruik(int(begin.timestamp()), int(eind.timestamp()))
-        uit = reeks(rijen, van, tot, per, tz)
-        eerste = db.eerste()
-        uit["eerste"] = (
-            None
-            if eerste is None
-            else datetime.fromtimestamp(eerste, tz).date().isoformat()
-        )
-        return uit
 
-    try:
-        connection.send_result(msg["id"], await hass.async_add_executor_job(lees))
-    except TeVeel:
-        connection.send_error(msg["id"], "periode", "De periode is te lang")
+def _beheer(db: Database) -> dict[str, Any]:
+    tz = dt_util.get_default_time_zone()
+    standen, maanden = db.warmte()
+    return {
+        "tarieven": db.tarieven(),
+        "standen": [{"datum": d, "stand": s, "nieuw": n} for d, s, n in standen],
+        "maanden": [{"maand": m, "gj": g} for m, g in maanden.items()],
+        "afwijkingen": [
+            {
+                **a,
+                "van": datetime.fromtimestamp(a["van"], tz).isoformat(),
+                "tot": datetime.fromtimestamp(a["tot"], tz).isoformat(),
+            }
+            for a in db.afwijkingen(50)
+        ],
+    }
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/beheer"})
+@websocket_api.async_response
+async def ws_beheer(hass, connection, msg) -> None:
+    """Tarieven, meterstanden en afwijkingen."""
+    await _antwoord(hass, connection, msg, _beheer)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/tarief_zet", vol.Required("tarief"): dict}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_tarief_zet(hass, connection, msg) -> None:
+    def werk(db: Database) -> dict:
+        alle = db.tarieven()
+        nieuw = dict(msg["tarief"])
+        sluit = None
+        # Een nieuwe periode sluit de lopende periode ervoor af.
+        for a in alle:
+            if (
+                not nieuw.get("id")
+                and a["soort"] == nieuw.get("soort")
+                and not a["tot"]
+                and a["van"] < str(nieuw.get("van"))
+            ):
+                try:
+                    dag = date.fromisoformat(nieuw["van"]) - timedelta(days=1)
+                except ValueError:
+                    break
+                sluit = (a["id"], dag.isoformat())
+                a["tot"] = sluit[1]
+        db.zet_tarief(controleer_tarief(nieuw, alle), sluit)
+        return _beheer(db)
+
+    await _antwoord(hass, connection, msg, werk)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/tarief_wis", vol.Required("tarief_id"): int}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_tarief_wis(hass, connection, msg) -> None:
+    def werk(db: Database) -> dict:
+        db.wis_tarief(msg["tarief_id"])
+        return _beheer(db)
+
+    await _antwoord(hass, connection, msg, werk)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/warmte_zet",
+        vol.Required("sleutel"): str,
+        vol.Required("waarde"): vol.Any(None, vol.Coerce(float)),
+        vol.Optional("nieuw", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_warmte_zet(hass, connection, msg) -> None:
+    sleutel, waarde, nieuw = msg["sleutel"], msg["waarde"], msg["nieuw"]
+
+    def werk(db: Database) -> dict:
+        controleer_warmte(db.warmte()[0], sleutel, waarde, nieuw)
+        db.zet_warmte(sleutel, waarde, nieuw)
+        return _beheer(db)
+
+    await _antwoord(hass, connection, msg, werk)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/dashboard"})
@@ -90,6 +175,10 @@ async def ws_dashboard(
 @callback
 def async_registreer_opdrachten(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_reeks)
+    websocket_api.async_register_command(hass, ws_beheer)
+    websocket_api.async_register_command(hass, ws_tarief_zet)
+    websocket_api.async_register_command(hass, ws_tarief_wis)
+    websocket_api.async_register_command(hass, ws_warmte_zet)
     websocket_api.async_register_command(hass, ws_dashboard)
 
 

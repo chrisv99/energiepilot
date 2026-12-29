@@ -1,0 +1,419 @@
+"""Kosten uit verbruik, tarief en marktprijs. Er wordt nooit een bedrag bewaard.
+
+Stroombedragen zijn in euro's: positief is betalen, negatief is ontvangen.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from typing import Any
+
+SOORTEN = ("stroom", "warmte")
+STROOM_TARIEVEN = ("vast", "dubbel", "dynamisch")
+# Salderen stopt voor iedereen op deze dag.
+EINDE_SALDEREN = date(2027, 1, 1)
+DAGEN_PER_MAAND = 365 / 12
+
+
+class Fout(ValueError):
+    """Een tarief of meterstand klopt niet; de tekst is voor de gebruiker."""
+
+
+def _getal(g: dict, naam: str, verplicht: bool = False) -> float:
+    x = g.get(naam)
+    if x in (None, ""):
+        if verplicht:
+            raise Fout(f"Vul {naam.replace('_', ' ')} in")
+        return 0.0
+    try:
+        return float(str(x).replace(",", "."))
+    except ValueError:
+        raise Fout(f"{naam.replace('_', ' ')} is geen getal") from None
+
+
+def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, Any]:
+    """Geef het tarief in vaste vorm, of een Fout."""
+    soort = t.get("soort")
+    if soort not in SOORTEN:
+        raise Fout("Onbekende energiesoort")
+    try:
+        van = date.fromisoformat(t.get("van") or "")
+        tot = date.fromisoformat(t["tot"]) if t.get("tot") else None
+    except ValueError:
+        raise Fout("Vul een geldige datum in") from None
+    if tot and tot < van:
+        raise Fout("De einddatum ligt voor de begindatum")
+    g = t.get("gegevens") or {}
+    uit: dict[str, Any] = {"vast_per_maand": _getal(g, "vast_per_maand")}
+    if soort == "warmte":
+        uit["prijs_per_gj"] = _getal(g, "prijs_per_gj", True)
+    else:
+        vorm = g.get("vorm")
+        if vorm not in STROOM_TARIEVEN:
+            raise Fout("Kies een soort tarief")
+        uit["vorm"] = vorm
+        if vorm == "vast":
+            uit["prijs"] = _getal(g, "prijs", True)
+        elif vorm == "dubbel":
+            uit["prijs_normaal"] = _getal(g, "prijs_normaal", True)
+            uit["prijs_dal"] = _getal(g, "prijs_dal", True)
+            uit["dal_vanaf"] = 21 if str(g.get("dal_vanaf")) == "21" else 23
+        else:
+            uit["opslag"] = _getal(g, "opslag", True)
+            uit["energiebelasting"] = _getal(g, "energiebelasting", True)
+            uit["btw"] = _getal(g, "btw", True)
+        uit["vergoeding"] = _getal(g, "vergoeding")
+        uit["terugleverkosten"] = _getal(g, "terugleverkosten")
+        uit["salderen"] = bool(g.get("salderen"))
+        jaarstart = g.get("jaarstart") or "01-01"
+        try:
+            date.fromisoformat(f"2000-{jaarstart}")
+        except ValueError:
+            raise Fout("Begin van het contractjaar is geen datum") from None
+        uit["jaarstart"] = jaarstart
+    for a in anderen:
+        if a["soort"] != soort or a.get("id") == t.get("id"):
+            continue
+        a_tot = date.fromisoformat(a["tot"]) if a["tot"] else date.max
+        if van <= a_tot and date.fromisoformat(a["van"]) <= (tot or date.max):
+            raise Fout(f"Overlapt met '{a['naam']}'")
+    return {
+        "id": t.get("id"),
+        "soort": soort,
+        "naam": str(t.get("naam") or "").strip() or f"{soort} vanaf {van}",
+        "van": van.isoformat(),
+        "tot": tot.isoformat() if tot else None,
+        "gegevens": uit,
+    }
+
+
+def tarief_op(tarieven: Iterable[dict], soort: str, d: date) -> dict | None:
+    iso = d.isoformat()
+    for t in tarieven:
+        if (
+            t["soort"] == soort
+            and t["van"] <= iso
+            and (not t["tot"] or iso <= t["tot"])
+        ):
+            return t["gegevens"]
+    return None
+
+
+def _pasen(jaar: int) -> date:
+    a, b, c = jaar % 19, jaar // 100, jaar % 100
+    d, e = divmod(b, 4)
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 19 * m) // 433
+    maand = (h + m - 7 * n + 90) // 25
+    return date(jaar, maand, (h + m - 7 * n + 33 * maand + 19) % 32)
+
+
+def is_dal(t: datetime, dal_vanaf: int) -> bool:
+    """Nacht, weekend of landelijke feestdag."""
+    if t.hour < 7 or t.hour >= dal_vanaf or t.weekday() >= 5:
+        return True
+    d, pasen = t.date(), _pasen(t.year)
+    koningsdag = date(t.year, 4, 27)
+    if koningsdag.weekday() == 6:
+        koningsdag -= timedelta(days=1)
+    return d in {
+        date(t.year, 1, 1),
+        koningsdag,
+        date(t.year, 12, 25),
+        date(t.year, 12, 26),
+        *(pasen + timedelta(days=n) for n in (1, 39, 50)),
+    }
+
+
+class Markt:
+    """Kale beursprijs op een tijdstip."""
+
+    def __init__(self, prijzen: Iterable[tuple[int, int, float]] = ()) -> None:
+        self.rijen = sorted(prijzen)
+        self.starts = [r[0] for r in self.rijen]
+
+    def op(self, ts: float) -> float | None:
+        i = bisect_right(self.starts, ts) - 1
+        if i < 0:
+            return None
+        start, duur, prijs = self.rijen[i]
+        return prijs if ts < start + duur else None
+
+
+@dataclass(frozen=True)
+class Prijs:
+    inkoop: float  # € per kWh van het net
+    vergoeding: float  # € per teruggeleverde kWh zonder salderen
+    kosten: float  # terugleverkosten per kWh
+    salderen: bool
+
+
+def prijs_op(
+    tarieven: list[dict], markt: Markt, ts: int, duur: int, tz: tzinfo
+) -> Prijs | None:
+    t = datetime.fromtimestamp(ts, tz)
+    g = tarief_op(tarieven, "stroom", t.date())
+    if g is None:
+        return None
+    vergoeding = g["vergoeding"]
+    if g["vorm"] == "vast":
+        p = g["prijs"]
+    elif g["vorm"] == "dubbel":
+        p = g["prijs_dal" if is_dal(t, g["dal_vanaf"]) else "prijs_normaal"]
+    else:
+        # Een uurblok uit de historie krijgt het gemiddelde van zijn kwartieren.
+        delen = [markt.op(ts + i) for i in range(0, duur, 900)]
+        delen = [x for x in delen if x is not None]
+        if not delen:
+            return None
+        kaal = sum(delen) / len(delen)
+        p = (kaal + g["opslag"] + g["energiebelasting"]) * (1 + g["btw"] / 100)
+        # Bij dynamisch is de vergoeding de beursprijs plus of min een opslag.
+        vergoeding = kaal + g["vergoeding"]
+    return Prijs(
+        p,
+        vergoeding,
+        g["terugleverkosten"],
+        g["salderen"] and t.date() < EINDE_SALDEREN,
+    )
+
+
+def contractjaar(tarieven: list[dict], d: date) -> tuple[date, date] | None:
+    """Eerste dag en de dag erna van het salderingsjaar, als er gesaldeerd wordt."""
+    g = tarief_op(tarieven, "stroom", d)
+    if not g or not g["salderen"] or d >= EINDE_SALDEREN:
+        return None
+    maand, dag = map(int, g["jaarstart"].split("-"))
+
+    def op(jaar: int) -> date:
+        try:
+            return date(jaar, maand, dag)
+        except ValueError:  # 29 februari
+            return date(jaar, 3, 1)
+
+    begin = op(d.year) if op(d.year) <= d else op(d.year - 1)
+    return begin, min(op(begin.year + 1), EINDE_SALDEREN)
+
+
+def saldeerdeel(ingekocht: float, teruggeleverd: float) -> float:
+    """Welk deel van de teruglevering tegen de inkoopprijs wegvalt."""
+    return 1.0 if teruggeleverd <= 0 else min(1.0, ingekocht / teruggeleverd)
+
+
+def zonder_batterij(w: dict[str, float]) -> tuple[float, float]:
+    """(van het net, teruglevering) als er geen batterij was geweest."""
+    laden, ontladen = w.get("laden", 0.0), w.get("ontladen", 0.0)
+    if not laden and not ontladen:
+        return w.get("net_in", 0.0), w.get("net_uit", 0.0)
+    g = w.get("net_in", 0.0) - w.get("net_uit", 0.0) - laden + ontladen
+    return max(g, 0.0), max(-g, 0.0)
+
+
+def bedragen(p: Prijs, kwh_in: float, kwh_uit: float, deel: float) -> tuple:
+    """(inkoop, teruglevering) in euro's."""
+    waarde = p.vergoeding
+    if p.salderen:
+        waarde = deel * p.inkoop + (1 - deel) * p.vergoeding
+    return kwh_in * p.inkoop, -kwh_uit * (waarde - p.kosten)
+
+
+def _leeg() -> dict[str, Any]:
+    return {
+        "inkoop": 0.0,
+        "teruglevering": 0.0,
+        "vast": 0.0,
+        "zonder": 0.0,
+        "zonder_prijs": 0.0,
+        "gekocht": 0.0,
+        "apparaten": {},
+        "prijzen": [],
+        "bekend": False,
+    }
+
+
+def stroom(
+    blokken: dict[tuple[int, int], dict[str, float]],
+    grenzen: list[int],
+    dagen: Iterable[date],
+    tarieven: list[dict],
+    markt: Markt,
+    delen: dict[date, tuple[float, float]],
+    tz: tzinfo,
+) -> list[dict[str, Any]]:
+    """Kosten per staaf.
+
+    `blokken` is (begin, duur) → kWh per sleutel. `dagen` zijn de dagen waarvoor
+    vaste kosten gelden. `delen` geeft per begin van een contractjaar het
+    saldeerdeel met en zonder batterij.
+    """
+    uit = [_leeg() for _ in grenzen[:-1]]
+    for (ts, duur), w in sorted(blokken.items()):
+        if not grenzen[0] <= ts < grenzen[-1]:
+            continue
+        v = uit[bisect_right(grenzen, ts) - 1]
+        p = prijs_op(tarieven, markt, ts, duur, tz)
+        net_in, net_uit = w.get("net_in", 0.0), w.get("net_uit", 0.0)
+        if p is None:
+            v["zonder_prijs"] += net_in + net_uit
+            continue
+        jaar = contractjaar(tarieven, datetime.fromtimestamp(ts, tz).date())
+        deel, deel0 = delen.get(jaar[0], (1.0, 1.0)) if jaar else (1.0, 1.0)
+        inkoop, terug = bedragen(p, net_in, net_uit, deel)
+        v["bekend"] = True
+        v["inkoop"] += inkoop
+        v["teruglevering"] += terug
+        v["zonder"] += sum(bedragen(p, *zonder_batterij(w), deel0))
+        v["gekocht"] += net_in
+        v["prijzen"].append(p.inkoop)
+        for k, kwh in w.items():
+            if k.startswith("apparaat:"):
+                v["apparaten"][k] = v["apparaten"].get(k, 0.0) + kwh * p.inkoop
+    for d in dagen:
+        g = tarief_op(tarieven, "stroom", d)
+        middag = datetime(d.year, d.month, d.day, 12, tzinfo=tz).timestamp()
+        if g and grenzen[0] <= middag < grenzen[-1]:
+            # Bij een dag in uren of kwartieren worden de vaste kosten niet verdeeld.
+            i = bisect_right(grenzen, middag) - 1
+            if grenzen[i + 1] - grenzen[i] >= 23 * 3600:
+                uit[i]["vast"] += g["vast_per_maand"] / DAGEN_PER_MAAND
+    return [_rond(v) for v in uit]
+
+
+def _rond(v: dict[str, Any]) -> dict[str, Any] | None:
+    if not v["bekend"] and not v["vast"]:
+        return (
+            {"zonder_prijs": round(v["zonder_prijs"], 3)} if v["zonder_prijs"] else None
+        )
+    met = v["inkoop"] + v["teruglevering"]
+    prijs = None
+    if v["gekocht"] > 0:
+        prijs = v["inkoop"] / v["gekocht"]
+    elif v["prijzen"]:
+        prijs = sum(v["prijzen"]) / len(v["prijzen"])
+    return {
+        "inkoop": round(v["inkoop"], 4),
+        "teruglevering": round(v["teruglevering"], 4),
+        "vast": round(v["vast"], 4),
+        "totaal": round(met + v["vast"], 4),
+        "met": round(met, 4),
+        "zonder": round(v["zonder"], 4),
+        "bespaard": round(v["zonder"] - met, 4),
+        "prijs": None if prijs is None else round(prijs, 5),
+        "gekocht": round(v["gekocht"], 3),
+        "zonder_prijs": round(v["zonder_prijs"], 3),
+        "apparaten": {k: round(x, 4) for k, x in v["apparaten"].items()},
+    }
+
+
+def prijsblokken(
+    begin: int, eind: int, tarieven: list[dict], markt: Markt, tz: tzinfo
+) -> list[dict[str, Any]]:
+    """Inkoopprijs per kwartier, voor de prijsgrafiek van een dag."""
+    uit = []
+    for ts in range(begin, eind, 900):
+        p = prijs_op(tarieven, markt, ts, 900, tz)
+        uit.append(
+            {
+                "van": datetime.fromtimestamp(ts, UTC).isoformat(),
+                "prijs": None if p is None else round(p.inkoop, 5),
+            }
+        )
+    return uit
+
+
+# ── stadsverwarming ──
+
+
+def warmte_per_dag(
+    standen: list[tuple[str, float, bool]], maanden: dict[str, float]
+) -> dict[date, tuple[float, bool]]:
+    """Dag → (GJ, geschat). Een stand geldt aan het begin van zijn dag."""
+    uit: dict[date, tuple[float, bool]] = {}
+    rij = sorted(standen)
+    for (d1, s1, _), (d2, s2, nieuw) in zip(rij, rij[1:], strict=False):
+        a, b = date.fromisoformat(d1), date.fromisoformat(d2)
+        if nieuw or s2 < s1:
+            continue
+        n = (b - a).days
+        # Precies een hele maand is niet geschat.
+        heel = a.day == 1 and b.day == 1 and n <= 31
+        for i in range(n):
+            uit[a + timedelta(days=i)] = ((s2 - s1) / n, not heel)
+    for maand, gj in maanden.items():
+        jaar, m = map(int, maand.split("-"))
+        a = date(jaar, m, 1)
+        n = (date(jaar + m // 12, m % 12 + 1, 1) - a).days
+        for i in range(n):
+            uit[a + timedelta(days=i)] = (gj / n, False)
+    return uit
+
+
+def warmte(
+    per_dag: dict[date, tuple[float, bool]],
+    grenzen: list[int],
+    dagen: Iterable[date],
+    tarieven: list[dict],
+    tz: tzinfo,
+) -> list[dict[str, Any] | None]:
+    uit = [
+        {"gj": 0.0, "verbruik": 0.0, "vast": 0.0, "geschat": False, "er": False}
+        for _ in grenzen[:-1]
+    ]
+    for d in dagen:
+        middag = datetime(d.year, d.month, d.day, 12, tzinfo=tz).timestamp()
+        if not grenzen[0] <= middag < grenzen[-1]:
+            continue
+        v = uit[bisect_right(grenzen, middag) - 1]
+        g = tarief_op(tarieven, "warmte", d)
+        if d in per_dag:
+            gj, geschat = per_dag[d]
+            v["er"] = True
+            v["gj"] += gj
+            v["geschat"] |= geschat
+            if g:
+                v["verbruik"] += gj * g["prijs_per_gj"]
+        if g:
+            v["er"] = True
+            v["vast"] += g["vast_per_maand"] / DAGEN_PER_MAAND
+    return [
+        None
+        if not v["er"]
+        else {
+            "gj": round(v["gj"], 3),
+            "verbruik": round(v["verbruik"], 4),
+            "vast": round(v["vast"], 4),
+            "totaal": round(v["verbruik"] + v["vast"], 4),
+            "geschat": v["geschat"],
+        }
+        for v in uit
+    ]
+
+
+def controleer_warmte(
+    standen: list[tuple[str, float, bool]],
+    sleutel: str,
+    waarde: float | None,
+    nieuw: bool,
+) -> None:
+    try:
+        date.fromisoformat(sleutel if len(sleutel) == 10 else f"{sleutel}-01")
+    except ValueError:
+        raise Fout("Vul een geldige datum of maand in") from None
+    if waarde is None:
+        return
+    if not 0 <= waarde < 1e9:
+        raise Fout("De waarde kan niet negatief zijn")
+    if len(sleutel) != 10:
+        return
+    voor = [s for s in standen if s[0] < sleutel]
+    na = [s for s in standen if s[0] > sleutel]
+    if voor and waarde < voor[-1][1] and not nieuw:
+        raise Fout("Lager dan de vorige stand; vink 'nieuwe meter' aan")
+    if na and waarde > na[0][1] and not na[0][2]:
+        raise Fout("Hoger dan de stand erna")

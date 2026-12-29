@@ -27,9 +27,15 @@ from .kern.meten import KWARTIER_S, UUR_S, Blok
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSIE = 2
+VERSIE = 3
 KOPIEEN = 4
 STAND_DAGEN = 60
+
+WARMTE = """
+CREATE TABLE IF NOT EXISTS warmte_stand (datum TEXT PRIMARY KEY, stand REAL NOT NULL,
+    nieuw INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS warmte_maand (maand TEXT PRIMARY KEY, gj REAL NOT NULL);
+"""
 
 SCHEMA = """
 CREATE TABLE meter (
@@ -149,12 +155,14 @@ class Database:
                 raise TeNieuw(f"versie {versie}, verwacht hoogstens {VERSIE}")
             if versie == 0:
                 db.executescript(
-                    f"BEGIN; {SCHEMA} PRAGMA user_version = {VERSIE}; COMMIT;"
+                    f"BEGIN; {SCHEMA} {WARMTE} PRAGMA user_version = {VERSIE}; COMMIT;"
                 )
-            elif versie == 1:
+            elif versie < VERSIE:
+                oud = (
+                    "ALTER TABLE meter ADD COLUMN historie TEXT;" if versie == 1 else ""
+                )
                 db.executescript(
-                    "BEGIN; ALTER TABLE meter ADD COLUMN historie TEXT; "
-                    "PRAGMA user_version = 2; COMMIT;"
+                    f"BEGIN; {oud} {WARMTE} PRAGMA user_version = {VERSIE}; COMMIT;"
                 )
         except BaseException:
             db.close()
@@ -441,3 +449,76 @@ class Database:
     def aantal_afwijkingen(self) -> int:
         with self._slot:
             return self.db.execute("SELECT count(*) FROM afwijking").fetchone()[0]
+
+    # ── tarieven en warmte ──
+    def tarieven(self) -> list[dict[str, Any]]:
+        with self._slot:
+            rijen = self.db.execute(
+                "SELECT id, soort, naam, van, tot, gegevens FROM tarief "
+                "ORDER BY soort, van"
+            ).fetchall()
+        namen = ("id", "soort", "naam", "van", "tot")
+        return [
+            {**dict(zip(namen, r[:5], strict=True)), "gegevens": json.loads(r[5])}
+            for r in rijen
+        ]
+
+    def zet_tarief(self, t: dict[str, Any], sluit: tuple[int, str] | None) -> None:
+        """Bewaar een tarief; `sluit` is (id, einddatum) van de vorige periode."""
+        with self._transactie() as db:
+            if sluit:
+                db.execute("UPDATE tarief SET tot = ? WHERE id = ?", sluit[::-1])
+            db.execute(
+                "INSERT OR REPLACE INTO tarief VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    t["id"],
+                    t["soort"],
+                    t["naam"],
+                    t["van"],
+                    t["tot"],
+                    json.dumps(t["gegevens"]),
+                ),
+            )
+
+    def wis_tarief(self, id_: int) -> None:
+        with self._transactie() as db:
+            db.execute("DELETE FROM tarief WHERE id = ?", (id_,))
+
+    def warmte(self) -> tuple[list[tuple[str, float, bool]], dict[str, float]]:
+        with self._slot:
+            standen = self.db.execute(
+                "SELECT datum, stand, nieuw FROM warmte_stand ORDER BY datum"
+            ).fetchall()
+            maanden = self.db.execute(
+                "SELECT maand, gj FROM warmte_maand ORDER BY maand"
+            ).fetchall()
+        return [(d, s, bool(n)) for d, s, n in standen], dict(maanden)
+
+    def zet_warmte(self, sleutel: str, waarde: float | None, nieuw: bool) -> None:
+        """Sleutel is een datum (stand) of een maand (verbruik); None wist."""
+        tabel, kolom = (
+            ("warmte_stand", "datum")
+            if len(sleutel) == 10
+            else ("warmte_maand", "maand")
+        )
+        with self._transactie() as db:
+            if waarde is None:
+                db.execute(f"DELETE FROM {tabel} WHERE {kolom} = ?", (sleutel,))
+            elif tabel == "warmte_stand":
+                db.execute(
+                    "INSERT OR REPLACE INTO warmte_stand VALUES (?, ?, ?)",
+                    (sleutel, waarde, int(nieuw)),
+                )
+            else:
+                db.execute(
+                    "INSERT OR REPLACE INTO warmte_maand VALUES (?, ?)",
+                    (sleutel, waarde),
+                )
+
+    def marktprijzen(self, van: int, tot: int) -> list[tuple[int, int, float]]:
+        with self._slot:
+            return self.db.execute(
+                "SELECT start, duur, prijs FROM marktprijs WHERE soort = 'stroom' "
+                "AND start >= ? AND start < ? ORDER BY start",
+                (van - 86400, tot),
+            ).fetchall()

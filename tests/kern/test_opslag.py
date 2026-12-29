@@ -111,3 +111,19 @@ def test_vervangen_sensor_telt_niet_dubbel(db) -> None:
     # Erbij in plaats van in de plaats van: gewoon alles.
     c = db.zet_meters([NET, {**NET, "rol": "zon", "bron": "sensor.z"}])
     assert db.historie(c[("zon", "sensor.z")]) == {}
+
+
+def test_van_versie_2(tmp_path) -> None:
+    """De database van 0.2.0 en 0.3.0 krijgt de tabellen voor warmte."""
+    d = Database(tmp_path)
+    d.open()
+    m = d.zet_meters([NET])[("net_in", "sensor.a")]
+    d.schrijf([regel(m, 1.5)], 900)
+    d.db.execute("DROP TABLE warmte_stand")
+    d.db.execute("DROP TABLE warmte_maand")
+    d.db.execute("PRAGMA user_version = 2")
+    d.sluit()
+    d.open()
+    assert d.warmte() == ([], {})
+    assert d.verbruik(0, 1800)[0]["hoeveelheid"] == 1.5
+    d.sluit()

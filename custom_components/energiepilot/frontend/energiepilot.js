@@ -13,6 +13,25 @@ const DAGEN = "zo ma di wo do vr za".split(" ");
 
 const getal = (v, n = 1) => v.toLocaleString("nl-NL", { minimumFractionDigits: n, maximumFractionDigits: n });
 const kwh = (v) => `${getal(v, Math.abs(v) < 10 ? 2 : 1)} kWh`;
+const euro = (v, n = 2) => `${v < -0.0049 ? "−" : ""}€ ${getal(Math.abs(v) < 0.005 && n === 2 ? 0 : Math.abs(v), n)}`;
+const som_van = (rij, k) => rij.reduce((s, x) => s + (x?.[k] || 0), 0);
+const datum = (t) => (t ? t.split("-").reverse().join("-") : "");
+const KLEUR = {
+  kosten: "var(--energy-grid-consumption-color, #488fc2)",
+  opbrengst: "var(--success-color, #43a047)",
+  verlies: "var(--error-color, #db4437)",
+  warmte: "#d85a30",
+  vast: "#888780",
+  prijs: "var(--primary-color)",
+};
+
+// Velden van de formulieren: [naam, label, soort].
+const STROOM = {
+  vast: [["prijs", "Prijs per kWh", "getal"]],
+  dubbel: [["prijs_normaal", "Normaaltarief per kWh", "getal"], ["prijs_dal", "Daltarief per kWh", "getal"], ["dal_vanaf", "Dal begint om", [["23", "23:00"], ["21", "21:00"]]]],
+  dynamisch: [["opslag", "Opslag per kWh (zonder btw)", "getal"], ["energiebelasting", "Energiebelasting per kWh (zonder btw)", "getal"], ["btw", "Btw %", "getal"]],
+};
+
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const veilig = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -42,7 +61,7 @@ function titel(zicht, d) {
 function naamVanBlok(per, d, lang) {
   const uu = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
-  if (per === "maand") return lang ? `${MAANDEN[d.getMonth()]} ${d.getFullYear()}` : MAANDEN[d.getMonth()].slice(0, 3);
+  if (per === "maand") return lang ? `${MAANDEN[d.getMonth()]} ${d.getFullYear()}` : d.toLocaleDateString("nl-NL", { month: "short" }).replace(".", "");
   if (per === "dag") return lang ? `${DAGEN[d.getDay()]} ${d.getDate()} ${MAANDEN[d.getMonth()]}` : `${d.getDate()}`;
   if (per === "dagdeel") return DAGDELEN[Math.floor(d.getHours() / 6)];
   return lang ? `${uu}:${mm}` : uu;
@@ -59,6 +78,8 @@ class EnergiepilotCard extends HTMLElement {
     this._zicht = "dag";
     this._datum = new Date(new Date().setHours(0, 0, 0, 0));
     this._fijn = "uur";
+    this._tab = "overzicht";
+    this._form = null;
     if (!this.shadowRoot) {
       // Meteen de stijl, anders heeft de kaart nog geen breedte om op te tekenen.
       this.attachShadow({ mode: "open" }).innerHTML = `<style>${STIJL}</style>`;
@@ -72,10 +93,14 @@ class EnergiepilotCard extends HTMLElement {
   }
 
   connectedCallback() {
-    this._breedte = new ResizeObserver(() => this._teken());
+    this._breedte = new ResizeObserver(() => {
+      if (this.clientWidth === this._wijd) return;
+      this._wijd = this.clientWidth;
+      this._teken();
+    });
     this._breedte.observe(this);
     // Vandaag groeit door.
-    this._timer = setInterval(() => this._hass && this._laad(), 5 * 60 * 1000);
+    this._timer = setInterval(() => this._hass && this._tab === "overzicht" && this._laad(), 5 * 60 * 1000);
   }
 
   disconnectedCallback() {
@@ -144,9 +169,11 @@ class EnergiepilotCard extends HTMLElement {
     const [van, tot] = periode(this._zicht, this._datum);
     const vandaag = new Date(new Date().setHours(0, 0, 0, 0));
     const begin = data?.eerste ? new Date(`${data.eerste}T00:00`) : null;
+    const tabs = `<nav>${[["overzicht", "Overzicht"], ["tarieven", "Tarieven"], ["standen", "Meterstanden"]]
+      .map(([t, n]) => this._knop(`t:${t}`, n, t === this._tab)).join("")}</nav>`;
 
-    const balk = `<div class="balk">
-      <div class="groep">
+    const balk = this._tab !== "overzicht" ? "" : `<div class="balk">
+      <div class="groep"><ha-icon icon="mdi:chart-bar"></ha-icon>
         ${this._knop("vorige", "‹", false, begin && van <= begin, "Vorige periode")}
         <span class="titel">${titel(this._zicht, this._datum)}</span>
         ${this._knop("volgende", "›", false, tot >= vandaag, "Volgende periode")}
@@ -157,142 +184,409 @@ class EnergiepilotCard extends HTMLElement {
       </div>
     </div>`;
 
+    this._grafieken = [];
     let inhoud;
-    if (this._fout) inhoud = `<ha-card class="leeg">Energiepilot: ${veilig(this._fout)}</ha-card>`;
-    else if (!data) inhoud = `<ha-card class="leeg">Laden…</ha-card>`;
+    if (this._fout) inhoud = `<div class="leeg">Energiepilot: ${veilig(this._fout)}</div>`;
+    else if (this._tab === "tarieven") inhoud = this._tarieven();
+    else if (this._tab === "standen") inhoud = this._standen();
+    else if (!data) inhoud = `<div class="leeg">Laden…</div>`;
     else inhoud = this._inhoud(data);
 
-    this.shadowRoot.innerHTML = `<style>${STIJL}</style>${balk}${inhoud}`;
+    // Uitgeklapte onderdelen blijven open na opnieuw tekenen.
+    const open = [...this.shadowRoot.querySelectorAll("details[open]")].map((d) => d.dataset.d);
+    this.toggleAttribute("smal", this.clientWidth < 560);
+    this.shadowRoot.innerHTML = `<style>${STIJL}</style>${tabs}${balk}<ha-card class="vlak">${inhoud}</ha-card>`;
+    open.forEach((d) => this.shadowRoot.querySelector(`details[data-d="${d}"]`)?.setAttribute("open", ""));
     this.shadowRoot.querySelectorAll("button[data-a]").forEach((b) => {
       b.onclick = () => this._doe(b.dataset.a);
     });
-    this._koppelGrafiek();
+    this.shadowRoot.querySelectorAll("[data-veld]").forEach((el) => {
+      el.oninput = el.onchange = () => {
+        this._form[el.dataset.veld] = el.type === "checkbox" ? el.checked : el.value;
+        if (el.tagName === "SELECT") this._teken();
+      };
+    });
+    this._grafieken.forEach((g, n) => this._koppelGrafiek(g, n));
   }
 
   _doe(actie) {
+    const [wat, wie] = actie.split(":");
     if (actie === "vorige") return this._schuif(-1);
     if (actie === "volgende") return this._schuif(1);
     if (actie === "zoom") return this._zoom(this._kies);
+    if (wat === "t") {
+      this._tab = wie;
+      this._form = null;
+      this._fout = this._melding = null;
+      return wie === "overzicht" ? this._laad() : this._beheer({ type: "energiepilot/beheer" });
+    }
+    if (wat === "nieuw") return this._open(wie);
+    if (wat === "wijzig" || wat === "kopie") return this._open("tarief", Number(wie), wat === "kopie");
+    if (actie === "stop") {
+      this._form = this._melding = null;
+      return this._teken();
+    }
+    if (actie === "bewaar") return this._bewaar();
+    if (wat === "wis") {
+      if (!confirm("Deze periode verwijderen? De bedragen van die tijd vervallen; het verbruik blijft.")) return;
+      return this._beheer({ type: "energiepilot/tarief_wis", tarief_id: Number(wie) });
+    }
+    if (wat === "wisw") {
+      if (!confirm(`De invoer van ${datum(wie)} verwijderen?`)) return;
+      return this._beheer({ type: "energiepilot/warmte_zet", sleutel: wie, waarde: null });
+    }
     if (actie === "vandaag") {
       this._datum = new Date(new Date().setHours(0, 0, 0, 0));
       this._zicht = "dag";
-    } else if (actie.startsWith("z:")) this._zicht = actie.slice(2);
-    else if (actie.startsWith("f:")) this._fijn = actie.slice(2);
+    } else if (wat === "z") this._zicht = wie;
+    else if (wat === "f") this._fijn = wie;
     this._laad();
   }
 
+  async _beheer(vraag) {
+    try {
+      this._gegevens = await this._hass.callWS(vraag);
+      this._form = this._melding = this._fout = null;
+    } catch (fout) {
+      // Bij een afgewezen invoer blijft het formulier staan.
+      if (this._form) this._melding = fout.message || String(fout);
+      else this._fout = fout.message || String(fout);
+    }
+    this._teken();
+  }
+
+  _open(wat, id, kopie) {
+    this._melding = null;
+    if (wat === "stand" || wat === "maand") this._form = { wat, sleutel: "", waarde: "", nieuw: false };
+    else {
+      const t = this._gegevens.tarieven.find((x) => x.id === id);
+      this._form = t
+        ? { wat: "tarief", ...t.gegevens, soort: t.soort, naam: t.naam, id: kopie ? null : t.id, van: kopie ? "" : t.van, tot: kopie ? "" : t.tot || "" }
+        : { wat: "tarief", soort: wat, naam: "", van: "", tot: "", vorm: "vast", btw: 21, dal_vanaf: "23", jaarstart: "01-01", salderen: false };
+    }
+    this._teken();
+    this.shadowRoot.querySelector("form")?.scrollIntoView({ block: "nearest" });
+  }
+
+  _bewaar() {
+    const f = this._form;
+    if (f.wat === "tarief") {
+      const { wat, id, soort, naam, van, tot, ...gegevens } = f;
+      return this._beheer({ type: "energiepilot/tarief_zet", tarief: { id, soort, naam, van, tot: tot || null, gegevens } });
+    }
+    const waarde = Number(String(f.waarde).replace(",", "."));
+    if (!f.sleutel || String(f.waarde).trim() === "" || Number.isNaN(waarde)) {
+      this._melding = "Vul de datum en de waarde in.";
+      return this._teken();
+    }
+    return this._beheer({ type: "energiepilot/warmte_zet", sleutel: f.sleutel, waarde, nieuw: !!f.nieuw });
+  }
+
+  _veld([naam, label, soort]) {
+    const v = this._form[naam] ?? "";
+    if (Array.isArray(soort))
+      return `<label>${label}<select data-veld="${naam}">${soort.map(([w, n]) => `<option value="${w}" ${String(v) === w ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
+    if (soort === "vink") return `<label class="vink"><input type="checkbox" data-veld="${naam}" ${v ? "checked" : ""}>${label}</label>`;
+    const type = soort === "datum" ? "date" : soort === "maand" ? "month" : "text";
+    return `<label>${label}<input type="${type}" data-veld="${naam}" value="${veilig(v)}" ${soort === "getal" ? 'inputmode="decimal"' : ""}></label>`;
+  }
+
+  _formulier(kop, velden) {
+    return `<form onsubmit="return false"><figcaption>${kop}</figcaption><div class="velden">${velden.map((v) => this._veld(v)).join("")}</div>
+      ${this._melding ? `<p class="fout">${veilig(this._melding)}</p>` : ""}
+      <div class="groep">${this._knop("bewaar", "Opslaan", true)}${this._knop("stop", "Annuleren")}</div></form>`;
+  }
+
+  _tarieven() {
+    const g = this._gegevens;
+    if (!g) return `<div class="leeg">Laden…</div>`;
+    const admin = this._hass.user?.is_admin !== false;
+    const prijs = (t) => {
+      const x = t.gegevens;
+      if (t.soort === "warmte") return `${euro(x.prijs_per_gj)} per GJ`;
+      if (x.vorm === "vast") return `${euro(x.prijs, 3)} per kWh`;
+      if (x.vorm === "dubbel") return `${euro(x.prijs_normaal, 3)} / ${euro(x.prijs_dal, 3)}`;
+      return `beurs + ${euro(x.opslag, 3)}`;
+    };
+    const lijst = (soort, kop) => {
+      const rijen = g.tarieven.filter((t) => t.soort === soort);
+      return `<figure><div class="kop"><figcaption>${kop}</figcaption>${admin ? this._knop(`nieuw:${soort}`, "Periode toevoegen") : ""}</div>
+        ${rijen.length ? `<div class="schuif"><table class="stapel"><thead><tr><th>Naam</th><th>Van</th><th>Tot en met</th><th>Prijs</th><th></th></tr></thead><tbody>
+          ${rijen.map((t) => `<tr><td>${veilig(t.naam)}</td><td data-k="Van">${datum(t.van)}</td><td data-k="Tot en met">${t.tot ? datum(t.tot) : "loopt door"}</td><td data-k="Prijs">${prijs(t)}</td>
+            <td>${admin ? this._knop(`wijzig:${t.id}`, "Wijzig") + this._knop(`kopie:${t.id}`, "Kopieer") + this._knop(`wis:${t.id}`, "Wis") : ""}</td></tr>`).join("")}
+          </tbody></table></div>` : `<p class="leeg">Nog geen tarief. Zonder tarief worden alleen kWh getoond.</p>`}
+      </figure>`;
+    };
+    const f = this._form;
+    let form = "";
+    if (f?.wat === "tarief") {
+      const velden = [["naam", "Naam", "tekst"], ["van", "Vanaf", "datum"], ["tot", "Tot en met (leeg = loopt door)", "datum"]];
+      if (f.soort === "warmte") velden.push(["prijs_per_gj", "Prijs per GJ (met btw)", "getal"], ["vast_per_maand", "Vaste kosten per maand", "getal"]);
+      else {
+        velden.push(["vorm", "Soort", [["vast", "Vast"], ["dubbel", "Vast, normaal en dal"], ["dynamisch", "Dynamisch"]]], ...STROOM[f.vorm],
+          ["vergoeding", f.vorm === "dynamisch" ? "Terugleveren: opslag op de beursprijs" : "Terugleververgoeding per kWh", "getal"],
+          ["terugleverkosten", "Terugleverkosten per kWh", "getal"],
+          ["vast_per_maand", "Vaste kosten per maand (mag negatief)", "getal"],
+          ["salderen", "Salderen (tot 2027)", "vink"]);
+        if (f.salderen) velden.push(["jaarstart", "Contractjaar begint (maand-dag)", "tekst"]);
+      }
+      form = this._formulier(f.id ? "Periode wijzigen" : "Nieuwe periode", velden);
+    }
+    return `${lijst("stroom", "Stroom")}${lijst("warmte", "Stadsverwarming")}${form}
+      <p class="klein">Bedragen in euro. Vaste prijzen zijn inclusief btw. Een nieuwe periode sluit de lopende periode vanzelf af.
+      Wijzig je een tarief achteraf, dan kloppen alle bedragen van die tijd meteen.</p>`;
+  }
+
+  _standen() {
+    const g = this._gegevens;
+    if (!g) return `<div class="leeg">Laden…</div>`;
+    const admin = this._hass.user?.is_admin !== false;
+    const regels = [
+      ...g.standen.map((s) => [s.datum, `Stand ${getal(s.stand, 3)} GJ${s.nieuw ? " (nieuwe meter)" : ""}`]),
+      ...g.maanden.map((m) => [m.maand, `Verbruik ${getal(m.gj, 3)} GJ`]),
+    ].sort((a, b) => b[0].localeCompare(a[0]));
+    const f = this._form;
+    let form = "";
+    if (f?.wat === "stand") form = this._formulier("Meterstand", [["sleutel", "Datum", "datum"], ["waarde", "Stand in GJ", "getal"], ["nieuw", "Nieuwe meter", "vink"]]);
+    if (f?.wat === "maand") form = this._formulier("Verbruik van een maand", [["sleutel", "Maand", "maand"], ["waarde", "Verbruik in GJ", "getal"]]);
+    const reden = { overloop: "teller overgelopen", inhaal: "stilstand ingehaald", uitschieter: "uitschieter genegeerd", terug: "teller viel terug en herstelde", niveau: "teller op nieuw niveau" };
+    const tijd = (t) => new Date(t).toLocaleString("nl-NL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return `<figure><div class="kop"><figcaption>Stadsverwarming</figcaption><div class="groep">${admin ? this._knop("nieuw:stand", "Stand invoeren") + this._knop("nieuw:maand", "Maandverbruik") : ""}</div></div>
+        ${regels.length ? `<table><tbody>${regels.map(([d, t]) => `<tr><td>${datum(d)}</td><td>${t}</td><td>${admin ? this._knop(`wisw:${d}`, "Wis") : ""}</td></tr>`).join("")}</tbody></table>`
+          : `<p class="leeg">Nog niets ingevoerd. Twee meterstanden of een maandverbruik is genoeg om te beginnen.</p>`}
+      </figure>${form}
+      <details data-d="afw"><summary>Afwijkingen (${g.afwijkingen.length})</summary><div class="schuif">
+        <table><thead><tr><th>Wanneer</th><th>Meter</th><th>Van stand</th><th>Naar stand</th><th>Geteld</th><th>Reden</th></tr></thead><tbody>
+        ${g.afwijkingen.map((a) => `<tr><td>${tijd(a.tot)}</td><td>${veilig(a.naam)}</td><td>${getal(a.oud, 1)}</td><td>${getal(a.nieuw, 1)}</td><td>${kwh(a.gebruikt)}</td><td>${reden[a.reden] || veilig(a.reden)}</td></tr>`).join("")}
+        </tbody></table></div></details>`;
+  }
+
   _inhoud(data) {
-    const blokken = data.blokken.map((b) => ({ ...b, w: afgeleid(b.waarden) }));
+    const blokken = data.blokken.map((b, i) => ({ ...b, w: afgeleid(b.waarden), k: data.kosten?.[i], h: data.warmte?.[i] }));
     const som = {};
     for (const b of blokken) for (const [k, v] of Object.entries(b.w)) som[k] = (som[k] || 0) + v;
     const rollen = new Set(data.meters.map((m) => m.rol));
-    if (!data.meters.length) return `<ha-card class="leeg">Geen gegevens in deze periode.</ha-card>`;
+    const geld = blokken.filter((b) => b.k?.totaal !== undefined).map((b) => b.k);
+    const warm = blokken.map((b) => b.h).filter(Boolean);
+    if (!data.meters.length && !warm.length) return `<div class="leeg">Geen gegevens in deze periode.</div>`;
+    const batterij = rollen.has("laden") || rollen.has("ontladen");
+    const dag = this._zicht === "dag";
+    const zonder = som_van(blokken.map((b) => b.k), "zonder_prijs");
 
-    const kern = [
-      ["verbruik", "Verbruik", "mdi:home-lightning-bolt", "var(--primary-text-color)", true],
-      ["net_in", "Van het net", "mdi:transmission-tower-export", SOORTEN[2][2], rollen.has("net_in")],
-      ["net_uit", "Teruglevering", "mdi:transmission-tower-import", SOORTEN[3][2], rollen.has("net_uit")],
-      ["zon", "Zonopwek", "mdi:solar-power", SOORTEN[0][2], rollen.has("zon")],
-    ].filter((k) => k[4])
-      .map(([k, naam, icoon, kleur]) => `<ha-card class="kern"><ha-icon icon="${icoon}" style="color:${kleur}"></ha-icon>
-        <div><div class="klein">${naam}</div><div class="groot">${kwh(som[k] || 0)}</div></div></ha-card>`)
+    const deel = (v, t) => (t > 0 ? Math.round(Math.min(1, Math.max(0, v / t)) * 100) : 0);
+    const totaal = som_van(geld, "totaal");
+    const bespaard = som_van(geld, "bespaard");
+    const tegels = [
+      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : dag ? "zonder vaste kosten" : "met vaste kosten", totaal < 0 ? KLEUR.opbrengst : ""],
+      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij", bespaard > 0.004 ? KLEUR.opbrengst : bespaard < -0.004 ? KLEUR.verlies : ""],
+      warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`, ""],
+      data.meters.length && ["Verbruik", kwh(som.verbruik || 0), `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`],
+      rollen.has("net_in") && ["Van het net", kwh(som.net_in || 0), "ingekocht"],
+      rollen.has("net_uit") && ["Teruglevering", kwh(som.net_uit || 0), "naar het net"],
+      rollen.has("zon") && ["Zonopwek", kwh(som.zon || 0), `${deel(som.eigen_zon || 0, som.zon)}% zelf gebruikt`],
+      rollen.has("laden") && ["Batterij in", kwh(som.laden || 0), "geladen"],
+      rollen.has("ontladen") && ["Batterij uit", kwh(som.ontladen || 0), "ontladen"],
+    ].filter(Boolean)
+      .map(([naam, waarde, onder, kleur]) => `<article><div class="klein">${naam}</div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div><small>${onder}</small></article>`)
       .join("");
 
-    const fijn = this._zicht !== "dag" ? "" : `<div class="groep">
+    const fijn = !dag ? "" : `<div class="groep">
       ${[["kwartier", "Kwartier"], ["uur", "Uur"], ["dagdeel", "Dagdeel"]]
         .map(([p, n]) => this._knop(`f:${p}`, n, p === this._fijn, p === "kwartier" && !data.kwartieren)).join("")}
     </div>`;
 
+    const per = this._per;
     const soorten = SOORTEN.filter(([k]) => (k === "eigen_zon" ? rollen.has("zon") : rollen.has(k)));
-    this._blokken = blokken;
-    this._soorten = soorten;
-
-    const apparaten = data.meters.filter((m) => m.rol === "apparaat");
-    let tabel = "";
-    if (apparaten.length) {
-      const totaal = som.verbruik || 0;
-      const rest = Math.max(0, totaal - apparaten.reduce((s, m) => s + (som[m.sleutel] || 0), 0));
-      const rij = (naam, v) => {
-        const deel = totaal ? Math.min(100, (v / totaal) * 100) : 0;
-        return `<tr><td>${veilig(naam)}<div class="streep"><i style="width:${deel}%"></i></div></td>
-          <td>${kwh(v)}</td><td>${getal(deel, 0)}%</td></tr>`;
-      };
-      tabel = `<ha-card><h3>Apparaten</h3><table>
-        <tr><th>Naam</th><th>Verbruik</th><th>Aandeel</th></tr>
-        ${apparaten.map((m) => rij(m.naam, som[m.sleutel] || 0)).join("")}
-        ${rij("Overig", rest)}
-      </table></ha-card>`;
-    }
+    const tijd = (b) => naamVanBlok(per, new Date(b.van), true);
+    const rij = (naam, waarde, kleur) => `<div><span>${kleur ? `<i style="background:${kleur}"></i>` : ""}${naam}</span><b>${waarde}</b></div>`;
+    const figuur = (kop, extra, grafiek, legenda = "") => `<figure><div class="kop"><figcaption>${kop}</figcaption>${extra}</div>${grafiek}
+      ${legenda ? `<div class="legenda">${legenda}</div>` : ""}</figure>`;
+    const vak = (naam, kleur) => `<span><i style="background:${kleur}"></i>${naam}</span>`;
+    let uit = `<section>${tegels}</section>`;
+    if (zonder > 0.05) uit += `<p class="klein">Voor ${kwh(zonder)} is geen tarief of beursprijs bekend; dat zit niet in de bedragen.</p>`;
+    else if (!geld.length && data.meters.length) uit += `<p class="klein">Voeg bij <b>Tarieven</b> een periode toe om ook prijzen en kosten te zien.</p>`;
 
     const geschat = blokken.reduce((s, b) => s + b.geschat, 0);
-    return `<div class="kerncijfers">${kern}</div>
-      <ha-card><div class="kop"><h3>Energie</h3>${fijn}</div>
-        <div class="grafiek">${this._grafiek()}<div class="popup" hidden></div></div>
-        <div class="legenda">${soorten.map(([, n, k]) => `<span><i style="background:${k}"></i>${n}</span>`).join("")}
-          ${geschat ? `<span><i class="arcering"></i>Deels geschat</span>` : ""}</div>
-      </ha-card>${tabel}`;
+    if (data.meters.length)
+      uit += figuur("Energie", fijn, this._grafiek({
+        eenheid: "kWh", per,
+        punten: blokken.map((b) => ({
+          van: b.van, geschat: b.geschat > 0,
+          delen: soorten.map(([k, , kleur, r]) => [(b.w[k] || 0) * r, kleur]),
+          popup: () => `<strong>${tijd(b)}</strong>${soorten.filter(([k]) => (b.w[k] || 0) >= 0.0005).map(([k, n, c]) => rij(n, kwh(b.w[k]), c)).join("")}
+            <div class="totaal"><span>Verbruik</span><b>${kwh(b.w.verbruik)}</b></div>${b.geschat >= 0.0005 ? rij("Waarvan geschat", kwh(b.geschat)) : ""}`,
+        })),
+      }), soorten.map(([, n, k]) => vak(n, k)).join("") + (geschat ? `<span><i class="arcering"></i>Deels geschat</span>` : ""));
+
+    // Prijs: bij een dag per kwartier, anders het gewogen gemiddelde per staaf.
+    const prijzen = dag
+      ? (data.prijzen || []).map((p) => ({ van: p.van, v: p.prijs, per: "kwartier" }))
+      : blokken.map((b) => ({ van: b.van, v: b.k?.prijs ?? null, per }));
+    if (prijzen.some((p) => p.v !== null))
+      uit += figuur("Inkoopprijs per kWh", "", this._grafiek({
+        eenheid: "€", per: dag ? "kwartier" : per, hoog: 180, lijn: !dag,
+        punten: prijzen.map((p) => ({
+          van: p.van, delen: [[p.v ?? 0, KLEUR.prijs]], leeg: p.v === null,
+          popup: () => `<strong>${naamVanBlok(p.per, new Date(p.van), true)}</strong>${rij("Prijs", p.v === null ? "onbekend" : euro(p.v, 3))}`,
+        })),
+      }));
+
+    if (geld.length) {
+      uit += figuur("Kosten stroom", "", this._grafiek({
+        eenheid: "€", per, hoog: 180,
+        punten: blokken.map((b) => ({
+          van: b.van,
+          delen: [[b.k?.totaal || 0, (b.k?.totaal || 0) < 0 ? KLEUR.opbrengst : KLEUR.kosten]],
+          popup: () => `<strong>${tijd(b)}</strong>${b.k?.totaal === undefined ? rij("Kosten", "onbekend") : `${rij("Inkoop", euro(b.k.inkoop))}${rij("Teruglevering", euro(b.k.teruglevering))}
+            ${b.k.vast ? rij("Vaste kosten", euro(b.k.vast)) : ""}<div class="totaal"><span>Totaal</span><b>${euro(b.k.totaal)}</b></div>`}`,
+        })),
+      }), vak("Betalen", KLEUR.kosten) + vak("Levert op", KLEUR.opbrengst));
+      if (batterij)
+        uit += figuur("Bespaard door batterij", "", this._grafiek({
+          eenheid: "€", per, hoog: 180,
+          punten: blokken.map((b) => ({
+            van: b.van,
+            delen: [[b.k?.bespaard || 0, (b.k?.bespaard || 0) < 0 ? KLEUR.verlies : KLEUR.opbrengst]],
+            popup: () => `<strong>${tijd(b)}</strong>${b.k?.bespaard === undefined ? rij("Bespaard", "onbekend") : `${rij("Zonder batterij", euro(b.k.zonder))}${rij("Met batterij", euro(b.k.met))}
+              <div class="totaal"><span>Bespaard</span><b>${euro(b.k.bespaard)}</b></div>`}`,
+          })),
+        }), vak("Bespaart", KLEUR.opbrengst) + vak("Kost", KLEUR.verlies));
+    }
+
+    if (warm.length && this._zicht === "jaar")
+      uit += figuur("Kosten stadsverwarming", "", this._grafiek({
+        eenheid: "€", per, hoog: 180,
+        punten: blokken.map((b) => ({
+          van: b.van, geschat: b.h?.geschat,
+          delen: [[b.h?.vast || 0, KLEUR.vast], [b.h?.verbruik || 0, KLEUR.warmte]],
+          popup: () => `<strong>${tijd(b)}</strong>${!b.h ? rij("Kosten", "geen gegevens") : `${rij("Verbruik", `${getal(b.h.gj, 2)} GJ`)}${rij("Verbruikskosten", euro(b.h.verbruik))}${rij("Vaste kosten", euro(b.h.vast))}
+            <div class="totaal"><span>Totaal</span><b>${euro(b.h.totaal)}</b></div>`}`,
+        })),
+      }), vak("Verbruik", KLEUR.warmte) + vak("Vaste kosten", KLEUR.vast));
+
+    const apparaten = data.meters.filter((m) => m.rol === "apparaat");
+    const kosten = {};
+    for (const k of geld) for (const [n, v] of Object.entries(k.apparaten)) kosten[n] = (kosten[n] || 0) + v;
+    if (apparaten.length || warm.length) {
+      const verbruik = som.verbruik || 0;
+      const rest = Math.max(0, verbruik - apparaten.reduce((s, m) => s + (som[m.sleutel] || 0), 0));
+      const gekocht = som_van(geld, "gekocht");
+      const gemiddeld = gekocht > 0 ? som_van(geld, "inkoop") / gekocht : null;
+      const regel = (naam, v, bedrag) => {
+        const aandeel = verbruik ? Math.min(100, (v / verbruik) * 100) : 0;
+        const prijs = geld.length && bedrag !== null && v > 0 ? euro(bedrag / v, 3) : "–";
+        return `<tr><td><ha-icon icon="mdi:power-plug"></ha-icon>${veilig(naam)}<div class="streep"><i style="width:${aandeel}%"></i></div></td>
+          <td data-k="Verbruik">${kwh(v)}</td><td data-k="Aandeel">${getal(aandeel, 0)}%</td><td data-k="Gem. prijs">${prijs}</td><td data-k="Kosten">${geld.length && bedrag !== null ? euro(bedrag) : "–"}</td></tr>`;
+      };
+      let rijen = apparaten.map((m) => regel(m.naam, som[m.sleutel] || 0, kosten[m.sleutel] || 0)).join("");
+      if (apparaten.length) rijen += regel("Overig", rest, gemiddeld === null ? null : rest * gemiddeld);
+      if (warm.length) {
+        const gj = som_van(warm, "gj");
+        rijen += `<tr><td><ha-icon icon="mdi:radiator"></ha-icon>Stadsverwarming</td><td data-k="Verbruik">${getal(gj, 2)} GJ</td><td></td>
+          <td data-k="Prijs">${gj > 0 ? `${euro(som_van(warm, "verbruik") / gj)}/GJ` : "–"}</td><td data-k="Kosten">${euro(som_van(warm, "totaal"))}</td></tr>`;
+      }
+      uit += `<figure><figcaption>Apparaten en warmte</figcaption><div class="schuif"><table class="stapel">
+        <tr class="koprij"><th>Naam</th><th>Verbruik</th><th>Aandeel</th><th>Gem. prijs</th><th>Kosten</th></tr>${rijen}</table></div>
+        ${geld.length && apparaten.length ? `<p class="klein">Kosten van apparaten zijn geschat tegen de inkoopprijs van elk moment; met zon of batterij zijn ze samen hoger dan de rekening.</p>` : ""}</figure>`;
+    }
+
+    if (geld.length && batterij)
+      uit += `<figure><figcaption>Batterij</figcaption><table><tbody>
+        <tr><td><ha-icon icon="mdi:battery-off-outline"></ha-icon>Stroom zonder batterij</td><td>${euro(som_van(geld, "zonder"))}</td></tr>
+        <tr><td><ha-icon icon="mdi:battery"></ha-icon>Stroom met batterij</td><td>${euro(som_van(geld, "met"))}</td></tr>
+        <tr class="som"><td>Bespaard door batterij</td><td>${euro(bespaard)}</td></tr></tbody></table></figure>`;
+
+    const kolommen = [["verbruik", "Verbruik"], ["net_in", "Van net"], ["net_uit", "Terug"], ["zon", "Zon"], ["laden", "Batt. in"], ["ontladen", "Batt. uit"]]
+      .filter(([k]) => k === "verbruik" || rollen.has(k));
+    const cel = (w, k) => getal(w[k] || 0, 2);
+    uit += `<details data-d="alles"><summary>Alle waarden</summary><div class="schuif"><table>
+      <thead><tr><th></th>${kolommen.map(([, n]) => `<th>${n} kWh</th>`).join("")}${geld.length ? "<th>Kosten</th>" : ""}</tr></thead>
+      <tbody>${blokken.filter((b) => Object.keys(b.waarden).length)
+        .map((b) => `<tr><td>${tijd(b)}</td>${kolommen.map(([k]) => `<td>${cel(b.w, k)}</td>`).join("")}${geld.length ? `<td>${b.k?.totaal === undefined ? "–" : euro(b.k.totaal)}</td>` : ""}</tr>`).join("")}
+        <tr class="som"><td>Totaal</td>${kolommen.map(([k]) => `<td>${cel(som, k)}</td>`).join("")}${geld.length ? `<td>${euro(totaal)}</td>` : ""}</tr></tbody>
+    </table></div></details>
+    <details data-d="uitleg"><summary>Hoe wordt dit berekend?</summary>
+      <p>Verbruik is wat van het net, van de zon en uit de batterij kwam, min wat terug naar het net of de batterij in ging.
+      Eigen zon is de opwek die niet is teruggeleverd.</p>
+      <p>Kosten zijn verbruik maal het tarief van dat moment. Bespaard door batterij is de rekening zonder batterij min de rekening met batterij.
+      Per uur of dag kan dat negatief zijn, omdat geladen stroom pas later wordt gebruikt. Vaste kosten staan alleen bij maand en jaar.</p>
+      <p>Tot 2027 wordt bij salderen de teruglevering over het contractjaar verrekend; bedragen per dag of maand zijn dan een benadering.</p>
+      <p>Na een herstart of storing is gemist verbruik verdeeld over de gemiste tijd; dat staat als geschat, en is in de grafiek gearceerd.
+      Van vóór de installatie zijn alleen uurwaarden bewaard.</p>
+    </details>`;
+    return uit;
   }
 
-  _grafiek() {
-    const b = this._blokken;
-    const breed = Math.max(280, this.clientWidth - 34);
-    const hoog = 280, links = 40, onder = 20, boven = 16;
-    const op = Math.max(0, ...b.map((x) => this._soorten.reduce((s, [k, , , r]) => s + (r > 0 ? x.w[k] || 0 : 0), 0)));
-    const neer = Math.max(0, ...b.map((x) => this._soorten.reduce((s, [k, , , r]) => s + (r < 0 ? x.w[k] || 0 : 0), 0)));
-    const stap = schaal(Math.max(op + neer, 0.1));
+  _grafiek({ eenheid, per, punten, hoog = 280, lijn = false }) {
+    const n = this._grafieken.length;
+    this._grafieken.push(punten);
+    const breed = Math.max(260, this.clientWidth - 60);
+    const links = 44, onder = 20, boven = 16;
+    const kant = (p, r) => p.delen.reduce((s, [v]) => s + (v * r > 0 ? v * r : 0), 0);
+    const op = Math.max(0, ...punten.map((p) => kant(p, 1)));
+    const neer = Math.max(0, ...punten.map((p) => kant(p, -1)));
+    const stap = schaal(Math.max(op + neer, eenheid === "kWh" ? 0.1 : 0.02));
     const top = Math.max(1, Math.ceil(op / stap)) * stap;
     const bodem = Math.ceil(neer / stap) * stap;
     const y = (v) => boven + ((top - v) / (top + bodem)) * (hoog - boven - onder);
-    const vak = (breed - links) / b.length;
+    const vak = (breed - links) / punten.length;
     const staaf = Math.max(1, Math.min(48, vak * 0.75));
+    const cijfers = stap >= 1 ? 0 : stap >= 0.1 ? 1 : 2;
 
-    let uit = `<svg width="${breed}" height="${hoog}" role="img" aria-label="Energie per periode">
-      <defs><pattern id="arc" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-      <rect width="2" height="6" class="arc"/></pattern></defs><text x="0" y="10" class="as">kWh</text>`;
+    let uit = `<svg data-g="${n}" width="${breed}" height="${hoog}" role="img">
+      <defs><pattern id="arc${n}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="2" height="6" class="arc"/></pattern></defs><text x="0" y="10" class="as">${eenheid}</text>`;
     for (let v = -bodem; v <= top + stap / 2; v += stap) {
-      const n = Math.round(v / stap) * stap;
-      uit += `<line x1="${links}" x2="${breed}" y1="${y(n)}" y2="${y(n)}" class="${n ? "lijn" : "nul"}"/>
-        <text x="${links - 6}" y="${y(n) + 4}" class="as" text-anchor="end">${getal(Math.abs(n), stap < 1 ? (stap < 0.1 ? 2 : 1) : 0)}</text>`;
+      const w = Math.round(v / stap) * stap;
+      uit += `<line x1="${links}" x2="${breed}" y1="${y(w)}" y2="${y(w)}" class="${w ? "lijn" : "nul"}"/>
+        <text x="${links - 6}" y="${y(w) + 4}" class="as" text-anchor="end">${getal(w || 0, cijfers)}</text>`;
     }
     // Zoveel tijdlabels als er zonder overlap passen.
-    const per = this._per;
-    const nodig = per === "dagdeel" ? 56 : 24;
-    let elke = Math.max(1, Math.ceil(nodig / vak));
+    let elke = Math.max(1, Math.ceil((per === "dagdeel" ? 56 : 24) / vak));
     if (per === "kwartier") elke = Math.max(4, Math.ceil(elke / 4) * 4);
-    b.forEach((x, i) => {
+    let pad = "", los = true;
+    punten.forEach((p, i) => {
       const mid = links + vak * (i + 0.5);
-      let boven_ = 0, onder_ = 0;
-      for (const [k, , kleur, r] of this._soorten) {
-        const v = x.w[k] || 0;
-        if (v <= 0) continue;
-        const [y1, y2] = r > 0 ? [y(boven_ + v), y(boven_)] : [y(-onder_), y(-onder_ - v)];
-        if (r > 0) boven_ += v;
-        else onder_ += v;
-        uit += `<rect x="${mid - staaf / 2}" y="${y1}" width="${staaf}" height="${Math.max(0, y2 - y1)}" style="fill:${kleur}"/>`;
-      }
-      if (x.geschat && boven_ + onder_)
-        uit += `<rect x="${mid - staaf / 2}" y="${y(boven_)}" width="${staaf}" height="${y(-onder_) - y(boven_)}" fill="url(#arc)"/>`;
+      let hoogte = 0, diepte = 0;
+      if (lijn) {
+        if (p.leeg) los = true;
+        else {
+          const v = p.delen[0][0];
+          pad += `${los ? "M" : "L"}${mid} ${y(v)}`;
+          los = false;
+          uit += `<circle cx="${mid}" cy="${y(v)}" r="2.5" style="fill:${p.delen[0][1]}"/>`;
+        }
+      } else
+        for (const [v, kleur] of p.delen) {
+          if (!v) continue;
+          const [y1, y2] = v > 0 ? [y(hoogte + v), y(hoogte)] : [y(-diepte), y(-diepte + v)];
+          if (v > 0) hoogte += v;
+          else diepte -= v;
+          uit += `<rect x="${mid - staaf / 2}" y="${y1}" width="${staaf}" height="${Math.max(0, y2 - y1)}" style="fill:${kleur}"/>`;
+        }
+      if (p.geschat && hoogte + diepte)
+        uit += `<rect x="${mid - staaf / 2}" y="${y(hoogte)}" width="${staaf}" height="${y(-diepte) - y(hoogte)}" fill="url(#arc${n})"/>`;
       if (i % elke === 0)
-        uit += `<text x="${mid}" y="${hoog - 4}" class="as" text-anchor="middle">${naamVanBlok(per, new Date(x.van), false)}</text>`;
+        uit += `<text x="${mid}" y="${hoog - 4}" class="as" text-anchor="middle">${naamVanBlok(per, new Date(p.van), false)}</text>`;
+    });
+    if (pad) uit += `<path d="${pad}" fill="none" stroke-width="2" style="stroke:${punten[0].delen[0][1]}"/>`;
+    punten.forEach((p, i) => {
       uit += `<rect class="raak" data-i="${i}" x="${links + vak * i}" y="0" width="${vak}" height="${hoog}"/>`;
     });
-    return `${uit}</svg>`;
+    return `<div class="grafiek">${uit}</svg><div class="popup" hidden></div></div>`;
   }
 
-  _koppelGrafiek() {
-    const popup = this.shadowRoot.querySelector(".popup");
-    if (!popup) return;
+  _koppelGrafiek(punten, n) {
+    const svg = this.shadowRoot.querySelector(`svg[data-g="${n}"]`);
+    if (!svg) return;
+    const popup = svg.parentElement.querySelector(".popup");
+    // Alleen grafieken met dezelfde staven als de energiegrafiek kunnen zoomen.
+    const zoombaar = this._zicht !== "dag" && punten.length === this._data.blokken.length;
     const toon = (el, aanraken) => {
-      const i = Number(el.dataset.i), x = this._blokken[i];
+      const i = Number(el.dataset.i);
       this._kies = i;
-      const regels = this._soorten
-        .filter(([k]) => (x.w[k] || 0) >= 0.0005)
-        .map(([k, naam, kleur]) => `<div><span><i style="background:${kleur}"></i>${naam}</span><b>${kwh(x.w[k])}</b></div>`)
-        .join("");
-      popup.innerHTML = `<strong>${naamVanBlok(this._per, new Date(x.van), true)}</strong>${regels}
-        <div class="totaal"><span>Verbruik</span><b>${kwh(x.w.verbruik)}</b></div>
-        ${x.geschat >= 0.0005 ? `<div><span>Waarvan geschat</span><b>${kwh(x.geschat)}</b></div>` : ""}
-        ${aanraken && this._zicht !== "dag" ? this._knop("zoom", "Inzoomen") : ""}`;
+      this.shadowRoot.querySelectorAll(".popup").forEach((p) => (p.hidden = true));
+      popup.innerHTML = punten[i].popup() + (aanraken && zoombaar ? this._knop("zoom", "Inzoomen") : "");
       popup.hidden = false;
       popup.classList.toggle("tik", aanraken);
       const vak = popup.parentElement.clientWidth;
@@ -301,14 +595,14 @@ class EnergiepilotCard extends HTMLElement {
       const knop = popup.querySelector("button");
       if (knop) knop.onclick = () => this._doe("zoom");
     };
-    this.shadowRoot.querySelectorAll(".raak").forEach((el) => {
+    svg.querySelectorAll(".raak").forEach((el) => {
       el.onpointerenter = (e) => e.pointerType === "mouse" && toon(el, false);
       el.onpointerup = (e) => {
-        if (e.pointerType === "mouse") this._zoom(Number(el.dataset.i));
-        else toon(el, true);
+        if (e.pointerType !== "mouse") toon(el, true);
+        else if (zoombaar) this._zoom(Number(el.dataset.i));
       };
     });
-    this.shadowRoot.querySelector("svg").onpointerleave = (e) => {
+    svg.onpointerleave = (e) => {
       if (e.pointerType === "mouse") popup.hidden = true;
     };
   }
@@ -316,21 +610,45 @@ class EnergiepilotCard extends HTMLElement {
 
 const STIJL = `
   :host { display: flex; flex-direction: column; gap: 8px; color: var(--primary-text-color); }
-  ha-card { padding: 16px; }
-  h3 { margin: 0; font-size: 16px; font-weight: 500; }
+  ha-card.vlak { padding: 16px; }
+  nav { display: flex; gap: 4px; }
+  form { margin-top: 10px; border: 1px solid var(--primary-color); border-radius: 12px; padding: 10px 12px; }
+  .velden { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 8px 0; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: .85em; }
+  label.vink { flex-direction: row; align-items: center; }
+  input, select { font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--card-background-color, #fff);
+    border: 1px solid var(--divider-color, #ddd); border-radius: 8px; padding: 7px 8px; min-width: 0; }
+  .fout { color: var(--error-color, #db4437); }
+  td button { padding: 2px 10px; margin-left: 4px; font-size: .85em; }
+  :host([smal]) .stapel, :host([smal]) .stapel tbody { display: block; width: 100%; }
+  :host([smal]) .stapel thead, :host([smal]) .stapel .koprij { display: none; }
+  :host([smal]) .stapel tr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--divider-color, #ddd); }
+  :host([smal]) .stapel td { border: 0; padding: 0 4px; width: auto; }
+  :host([smal]) .stapel td:first-child { flex-basis: 100%; text-align: left; }
+  :host([smal]) .stapel td:empty { display: none; }
+  :host([smal]) .stapel td[data-k]::before { content: attr(data-k) " "; color: var(--secondary-text-color); font-size: .85em; }
   .leeg { color: var(--secondary-text-color); }
   .balk, .kop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
   .kop { margin-bottom: 8px; }
   .groep { display: flex; gap: 4px; align-items: center; }
-  .titel { min-width: 170px; text-align: center; font-size: 18px; }
+  .titel { min-width: 170px; text-align: center; font-size: 16px; font-weight: 500; }
   button { font: inherit; color: var(--primary-text-color); background: var(--card-background-color, #fff);
     border: 1px solid var(--divider-color, #ddd); border-radius: 18px; padding: 6px 14px; min-width: 36px; cursor: pointer; }
   button.aan { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   button:disabled { opacity: .4; cursor: default; }
-  .kerncijfers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-  .kern { display: flex; gap: 12px; align-items: center; padding: 12px; }
-  .klein { font-size: 12px; color: var(--secondary-text-color); }
-  .groot { font-size: 20px; white-space: nowrap; }
+  section { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  article { background: rgba(127,127,127,.12); border-radius: 12px; padding: 12px 14px; }
+  article small { opacity: .7; }
+  .klein { font-size: .85em; opacity: .8; }
+  .groot { font-size: 1.6em; font-weight: 500; margin: 2px 0; white-space: nowrap; }
+  figure, details { margin: 10px 0 0; border: 1px solid rgba(127,127,127,.25); border-radius: 12px; padding: 10px 12px; }
+  figure { background: rgba(127,127,127,.06); }
+  figcaption, summary { font-weight: 500; }
+  summary { cursor: pointer; }
+  details[open] > summary { margin-bottom: 8px; }
+  details p { margin: 8px 0; }
+  .schuif { overflow-x: auto; }
+  figure ha-icon { --mdc-icon-size: 18px; vertical-align: -3px; margin-right: 6px; color: var(--primary-color); }
   .grafiek { position: relative; }
   svg { display: block; touch-action: pan-y; }
   .as { font-size: 11px; fill: var(--secondary-text-color); }
@@ -350,10 +668,13 @@ const STIJL = `
   .popup i, .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
   .legenda { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; font-size: 12px; margin-top: 8px; }
   .arcering { background: repeating-linear-gradient(45deg, var(--secondary-text-color) 0 2px, transparent 2px 4px); }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; color: inherit; }
-  th { font-weight: 400; font-size: 12px; color: var(--secondary-text-color); text-align: left; }
-  td, th { padding: 6px 0; border-bottom: 1px solid var(--divider-color, #ddd); }
-  td + td, th + th { text-align: right; padding-left: 16px; white-space: nowrap; width: 1%; }
+  table { width: 100%; border-collapse: collapse; color: inherit; margin-top: 4px; }
+  th { font-weight: 400; opacity: .75; text-align: left; }
+  td, th { padding: 7px 8px; border-bottom: 1px solid rgba(127,127,127,.18); white-space: nowrap; }
+  tbody tr:last-child > td { border-bottom: none; }
+  td + td, th + th { text-align: right; }
+  figure td + td, figure th + th { width: 1%; padding-left: 16px; }
+  tr.som td { font-weight: 600; }
   .streep { height: 4px; margin-top: 4px; }
   .streep i { display: block; height: 4px; border-radius: 2px; background: var(--primary-color); }
 `;
