@@ -1,0 +1,14 @@
+# Energiepilot - dashboard
+# Kies het bij Dashboard toevoegen > Community-dashboards; dan werkt het mee.
+# Zelf aanpassen: maak een leeg dashboard en plak dit in de ruwe configuratie-editor.
+views:
+- title: Overzicht
+  icon: mdi:chart-bar
+  path: overzicht
+  type: sections
+  max_columns: 1
+  sections:
+  - cards:
+    - type: custom:energiepilot-card
+      grid_options:
+        columns: full

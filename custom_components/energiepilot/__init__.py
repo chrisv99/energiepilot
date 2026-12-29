@@ -18,6 +18,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from .acties import registreer
+from .api import async_registreer_opdrachten, async_registreer_script
 from .const import (
     APPARAAT,
     DOMAIN,
@@ -73,6 +74,8 @@ def _meters(entry: ConfigEntry) -> list[Meter]:
 
 async def async_setup(hass: HomeAssistant, _config: dict) -> bool:
     registreer(hass)
+    async_registreer_opdrachten(hass)
+    await async_registreer_script(hass)
     return True
 
 

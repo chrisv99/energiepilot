@@ -1,12 +1,13 @@
+<p align="center"><img src="custom_components/energiepilot/brand/logo@2x.png" alt="Energiepilot" width="420"></p>
+
 # Energiepilot
 
 Home Assistant-integratie die het verbruik van net, zon, batterij en losse
-apparaten per kwartier meet en blijvend bewaart.
+apparaten per kwartier meet, blijvend bewaart en toont van jaar tot kwartier.
 
-[Installeren](#installeren) · [Werking](#werking) · [Gegevens](#gegevens) · [Licentie](#licentie)
+[Installeren](#installeren) · [Werking](#werking) · [Dashboard](#dashboard) · [Gegevens](#gegevens) · [Licentie](#licentie)
 
-Deze versie meet en bewaart. Een dashboard met grafieken, prijzen en kosten
-volgt in een latere versie en toont dan ook wat nu al wordt opgeslagen.
+Prijzen, kosten en stadsverwarming volgen in een latere versie.
 
 ## Installeren
 
@@ -21,6 +22,7 @@ volgt in een latere versie en toont dan ook wat nu al wordt opgeslagen.
 1. Voeg in de Marketplace `https://github.com/chrisv99/energiepilot` toe als eigen repository (type *Integratie*), download **Energiepilot** en herstart Home Assistant.
 2. Voeg bij *Apparaten en diensten* de integratie **Energiepilot** toe. Sensoren uit je Energie-dashboard zijn al ingevuld.
 3. Voeg losse apparaten toe met **Apparaat toevoegen**.
+4. Kies bij *Dashboard toevoegen* onder *Community-dashboards* **Energiepilot**. Ververs de pagina als het er nog niet tussen staat.
 
 ### Bronnen
 
@@ -55,6 +57,17 @@ begint.
 
 De actie `energiepilot.haal_op` geeft het verbruik per meter terug, per jaar,
 maand, dag, uur of kwartier.
+
+## Dashboard
+
+- Jaar, maand en dag; tik of klik op een staaf om in te zoomen. Een dag is te zien in kwartieren, uren of dagdelen.
+- Verbruik, van het net, teruglevering en zonopwek als kerncijfers.
+- Grafiek met eigen zon, batterij en net; wat geschat is, is gearceerd.
+- Per apparaat het verbruik en het aandeel.
+
+Dagen van vóór de installatie hebben uurwaarden en dus geen kwartieren. De
+kaart is ook los te gebruiken als `custom:energiepilot-card`; andere
+onderdelen zijn niet nodig.
 
 ## Gegevens
 
