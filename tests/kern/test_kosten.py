@@ -170,3 +170,17 @@ def test_contract_langer_dan_een_jaar():
     jaar = (date(2025, 3, 10), date(2026, 3, 10))
     assert k.contractjaar([een, twee], date(2025, 4, 1)) == jaar
     assert k.contractjaar([een, twee], date(2025, 8, 1)) == jaar
+
+
+@pytest.mark.parametrize(
+    "vorm", [{}, {"vorm": "dynamisch", "opslag": 0, "energiebelasting": 0, "btw": 0}]
+)
+def test_vermindering_per_dag(vorm):
+    t = [tarief(vast_per_maand=36.5, vermindering_per_jaar="-730,00", **vorm)]
+    r = reken(t, {}, dagen=[date(2027, 3, 3)], markt=[(ts("2027-03-03T12:00"), 900, 1)])
+    assert r["vast"] == pytest.approx(1.2)
+    assert r["vermindering"] == pytest.approx(2.0)
+    assert r["totaal"] == pytest.approx(-0.8)
+    # Een tarief van voor dit veld blijft werken.
+    del t[0]["gegevens"]["vermindering_per_jaar"]
+    assert k.vast_per_dag(t, date(2027, 3, 3)) == (pytest.approx(1.2), 0.0)

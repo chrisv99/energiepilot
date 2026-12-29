@@ -75,7 +75,7 @@ onderdelen zijn niet nodig.
 Vul na het installeren in de kaart je tarieven in; zonder tarief zijn alleen
 kWh te zien.
 
-- **Tarieven:** per periode voor stroom (vast, normaal en dal, of dynamisch) en stadsverwarming (per GJ), met vaste kosten en terugleververgoeding. Een nieuwe periode sluit de vorige af.
+- **Tarieven:** per periode voor stroom (vast, normaal en dal, of dynamisch) en stadsverwarming (per GJ), met vaste kosten, vermindering energiebelasting (per jaar, verrekend per dag) en terugleververgoeding. Een nieuwe periode sluit de vorige af.
 - **Meterstanden:** stand of maandverbruik van de stadsverwarming in GJ. Warmte is alleen per maand en jaar te zien.
 - **Bedragen** worden steeds opnieuw berekend; een tarief achteraf wijzigen verandert de bedragen en niet het verbruik.
 - **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.

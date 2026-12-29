@@ -327,7 +327,8 @@ class EnergiepilotCard extends HTMLElement {
         velden.push(["vorm", "Soort", [["vast", "Vast"], ["dubbel", "Vast, normaal en dal"], ["dynamisch", "Dynamisch"]]], ...STROOM[f.vorm],
           ["vergoeding", f.vorm === "dynamisch" ? "Terugleveren: opslag op de beursprijs" : "Terugleververgoeding per kWh", "getal"],
           ["terugleverkosten", "Terugleverkosten per kWh", "getal"],
-          ["vast_per_maand", "Vaste kosten per maand (mag negatief)", "getal"],
+          ["vast_per_maand", "Vaste kosten per maand", "getal"],
+          ["vermindering_per_jaar", "Vermindering energiebelasting per jaar (met btw)", "getal"],
           ["salderen", "Salderen (tot 2027)", "vink"]);
         if (f.salderen) velden.push(["contractstart", "Begin contract, dag-maand (leeg = Vanaf)", "dagmaand"]);
       }
@@ -375,10 +376,11 @@ class EnergiepilotCard extends HTMLElement {
     const zonder = som_van(blokken.map((b) => b.k), "zonder_prijs");
 
     const deel = (v, t) => (t > 0 ? Math.round(Math.min(1, Math.max(0, v / t)) * 100) : 0);
-    const totaal = som_van(geld, "totaal");
+    const extra = (geld.length && data.dag_vast) || { vast: 0, vermindering: 0 };
+    const totaal = som_van(geld, "totaal") + extra.vast - extra.vermindering;
     const bespaard = som_van(geld, "bespaard");
     const tegels = [
-      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : dag ? "zonder vaste kosten" : "met vaste kosten", totaal < 0 ? KLEUR.opbrengst : ""],
+      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten", totaal < 0 ? KLEUR.opbrengst : ""],
       geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij", bespaard > 0.004 ? KLEUR.opbrengst : bespaard < -0.004 ? KLEUR.verlies : ""],
       warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`, ""],
       data.meters.length && ["Verbruik", kwh(som.verbruik || 0), `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`],
@@ -439,7 +441,7 @@ class EnergiepilotCard extends HTMLElement {
           van: b.van,
           delen: [[b.k?.totaal || 0, (b.k?.totaal || 0) < 0 ? KLEUR.opbrengst : KLEUR.kosten]],
           popup: () => `<strong>${tijd(b)}</strong>${b.k?.totaal === undefined ? rij("Kosten", "onbekend") : `${rij("Inkoop", euro(b.k.inkoop))}${rij("Teruglevering", euro(b.k.teruglevering))}
-            ${b.k.vast ? rij("Vaste kosten", euro(b.k.vast)) : ""}<div class="totaal"><span>Totaal</span><b>${euro(b.k.totaal)}</b></div>`}`,
+            ${b.k.vast ? rij("Vaste kosten", euro(b.k.vast)) : ""}${b.k.vermindering ? rij("Vermindering belasting", euro(-b.k.vermindering)) : ""}<div class="totaal"><span>Totaal</span><b>${euro(b.k.totaal)}</b></div>`}`,
         })),
       }), vak("Betalen", KLEUR.kosten) + vak("Levert op", KLEUR.opbrengst));
       if (batterij)
@@ -516,6 +518,8 @@ class EnergiepilotCard extends HTMLElement {
       <thead><tr><th></th>${kolommen.map(([, n]) => `<th>${n} kWh</th>`).join("")}${geld.length ? "<th>Kosten</th>" : ""}</tr></thead>
       <tbody>${regels
         .map((r) => `<tr><td>${r.naam}</td>${kolommen.map(([k]) => `<td>${cel(r.w, k)}</td>`).join("")}${geld.length ? `<td>${r.kosten === undefined ? "–" : euro(r.kosten)}</td>` : ""}</tr>`).join("")}
+        ${[["Vaste kosten", extra.vast], ["Vermindering energiebelasting", -extra.vermindering]].filter(([, v]) => v)
+          .map(([naam, v]) => `<tr><td>${naam}</td>${kolommen.map(() => "<td></td>").join("")}<td>${euro(v)}</td></tr>`).join("")}
         <tr class="som"><td>Totaal</td>${kolommen.map(([k]) => `<td>${cel(som, k)}</td>`).join("")}${geld.length ? `<td>${euro(totaal)}</td>` : ""}</tr></tbody>
     </table></div></details>`;
     return uit;

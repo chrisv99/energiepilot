@@ -15,7 +15,8 @@ SOORTEN = ("stroom", "warmte")
 STROOM_TARIEVEN = ("vast", "dubbel", "dynamisch")
 # Salderen stopt voor iedereen op deze dag.
 EINDE_SALDEREN = date(2027, 1, 1)
-DAGEN_PER_MAAND = 365 / 12
+DAGEN_PER_JAAR = 365
+DAGEN_PER_MAAND = DAGEN_PER_JAAR / 12
 
 
 class Fout(ValueError):
@@ -69,6 +70,10 @@ def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, A
             uit["btw"] = _getal(g, "btw", True)
         uit["vergoeding"] = _getal(g, "vergoeding")
         uit["terugleverkosten"] = _getal(g, "terugleverkosten")
+        # Een bedrag met een min ervoor bedoelt hetzelfde.
+        uit["vermindering_per_jaar"] = abs(_getal(g, "vermindering_per_jaar"))
+        if uit["vermindering_per_jaar"] > 5000:
+            raise Fout("De vermindering lijkt te hoog; staat de komma goed?")
         uit["salderen"] = bool(g.get("salderen"))
         if uit["salderen"] and (start := str(g.get("contractstart") or "").strip()):
             try:
@@ -271,11 +276,23 @@ def bedragen(p: Prijs, kwh_in: float, kwh_uit: float, deel: float) -> tuple:
     return kwh_in * p.inkoop, -kwh_uit * (waarde - p.kosten)
 
 
+def vast_per_dag(tarieven: list[dict], d: date) -> tuple[float, float]:
+    """(vaste kosten, vermindering energiebelasting) van stroom op een dag."""
+    g = tarief_op(tarieven, "stroom", d)
+    if g is None:
+        return 0.0, 0.0
+    return (
+        g["vast_per_maand"] / DAGEN_PER_MAAND,
+        g.get("vermindering_per_jaar", 0.0) / DAGEN_PER_JAAR,
+    )
+
+
 def _leeg() -> dict[str, Any]:
     return {
         "inkoop": 0.0,
         "teruglevering": 0.0,
         "vast": 0.0,
+        "vermindering": 0.0,
         "zonder": 0.0,
         "zonder_prijs": 0.0,
         "gekocht": 0.0,
@@ -323,18 +340,19 @@ def stroom(
             if k.startswith("apparaat:"):
                 v["apparaten"][k] = v["apparaten"].get(k, 0.0) + kwh * p.inkoop
     for d in dagen:
-        g = tarief_op(tarieven, "stroom", d)
+        vast, vermindering = vast_per_dag(tarieven, d)
         middag = datetime(d.year, d.month, d.day, 12, tzinfo=tz).timestamp()
-        if g and grenzen[0] <= middag < grenzen[-1]:
+        if grenzen[0] <= middag < grenzen[-1]:
             # Bij een dag in uren of kwartieren worden de vaste kosten niet verdeeld.
             i = bisect_right(grenzen, middag) - 1
             if grenzen[i + 1] - grenzen[i] >= 23 * 3600:
-                uit[i]["vast"] += g["vast_per_maand"] / DAGEN_PER_MAAND
+                uit[i]["vast"] += vast
+                uit[i]["vermindering"] += vermindering
     return [_rond(v) for v in uit]
 
 
 def _rond(v: dict[str, Any]) -> dict[str, Any] | None:
-    if not v["bekend"] and not v["vast"]:
+    if not v["bekend"] and not v["vast"] and not v["vermindering"]:
         return (
             {"zonder_prijs": round(v["zonder_prijs"], 3)} if v["zonder_prijs"] else None
         )
@@ -348,7 +366,8 @@ def _rond(v: dict[str, Any]) -> dict[str, Any] | None:
         "inkoop": round(v["inkoop"], 4),
         "teruglevering": round(v["teruglevering"], 4),
         "vast": round(v["vast"], 4),
-        "totaal": round(met + v["vast"], 4),
+        "vermindering": round(v["vermindering"], 4),
+        "totaal": round(met + v["vast"] - v["vermindering"], 4),
         "met": round(met, 4),
         "zonder": round(v["zonder"], 4),
         "bespaard": round(v["zonder"] - met, 4),

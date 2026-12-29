@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 (29 december 2026)
+
+- Tarieven: vermindering energiebelasting per jaar, bij elk stroomcontract en verrekend per dag
+- Bij een dag tellen de vaste kosten mee in het totaal
+
 ## 0.4.1 (29 december 2026)
 
 - Salderen gaat in op de begindatum van het contract; verbruik van daarvoor telt niet meer mee

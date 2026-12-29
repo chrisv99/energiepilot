@@ -77,6 +77,14 @@ def rapport(
         _saldeerdelen(db, tarieven, van, tot, tz),
         tz,
     )
+    # Bij een dag in uren of kwartieren staan de vaste kosten los van de staven.
+    uit["dag_vast"] = None
+    if van == tot and per not in ("maand", "dag") and dagen:
+        vast, vermindering = kosten.vast_per_dag(tarieven, van)
+        uit["dag_vast"] = {
+            "vast": round(vast, 4),
+            "vermindering": round(vermindering, 4),
+        }
     # Stadsverwarming heeft geen dagwaarden: alleen bij een jaar of maand.
     uit["warmte"] = (
         kosten.warmte(warm, g, dagen, tarieven, tz) if per in ("maand", "dag") else None
