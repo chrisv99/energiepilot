@@ -203,7 +203,8 @@ class EnergiepilotCard extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-veld]").forEach((el) => {
       el.oninput = el.onchange = () => {
         this._form[el.dataset.veld] = el.type === "checkbox" ? el.checked : el.value;
-        if (el.tagName === "SELECT") this._teken();
+        // Deze keuzes bepalen welke velden er staan.
+        if (el.tagName === "SELECT" || el.dataset.veld === "salderen") this._teken();
       };
     });
     this._grafieken.forEach((g, n) => this._koppelGrafiek(g, n));
@@ -262,7 +263,7 @@ class EnergiepilotCard extends HTMLElement {
       const t = this._gegevens.tarieven.find((x) => x.id === id);
       this._form = t
         ? { wat: "tarief", ...t.gegevens, soort: t.soort, naam: t.naam, id: kopie ? null : t.id, van: kopie ? "" : t.van, tot: kopie ? "" : t.tot || "" }
-        : { wat: "tarief", soort: wat, naam: "", van: "", tot: "", vorm: "vast", btw: 21, dal_vanaf: "23", jaarstart: "01-01", salderen: false };
+        : { wat: "tarief", soort: wat, naam: "", van: "", tot: "", vorm: "vast", btw: 21, dal_vanaf: "23", contractstart: "", salderen: false };
     }
     this._teken();
     this.shadowRoot.querySelector("form")?.scrollIntoView({ block: "nearest" });
@@ -288,7 +289,7 @@ class EnergiepilotCard extends HTMLElement {
       return `<label>${label}<select data-veld="${naam}">${soort.map(([w, n]) => `<option value="${w}" ${String(v) === w ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
     if (soort === "vink") return `<label class="vink"><input type="checkbox" data-veld="${naam}" ${v ? "checked" : ""}>${label}</label>`;
     const type = soort === "datum" ? "date" : soort === "maand" ? "month" : "text";
-    return `<label>${label}<input type="${type}" data-veld="${naam}" value="${veilig(v)}" ${soort === "getal" ? 'inputmode="decimal"' : ""}></label>`;
+    return `<label>${label}<input type="${type}" data-veld="${naam}" value="${veilig(v)}" ${soort === "getal" ? 'inputmode="decimal"' : soort === "dagmaand" ? 'placeholder="27-07"' : ""}></label>`;
   }
 
   _formulier(kop, velden) {
@@ -328,7 +329,7 @@ class EnergiepilotCard extends HTMLElement {
           ["terugleverkosten", "Terugleverkosten per kWh", "getal"],
           ["vast_per_maand", "Vaste kosten per maand (mag negatief)", "getal"],
           ["salderen", "Salderen (tot 2027)", "vink"]);
-        if (f.salderen) velden.push(["jaarstart", "Contractjaar begint (maand-dag)", "tekst"]);
+        if (f.salderen) velden.push(["contractstart", "Begin contract, dag-maand (leeg = Vanaf)", "dagmaand"]);
       }
       form = this._formulier(f.id ? "Periode wijzigen" : "Nieuwe periode", velden);
     }
@@ -499,21 +500,24 @@ class EnergiepilotCard extends HTMLElement {
     const kolommen = [["verbruik", "Verbruik"], ["net_in", "Van net"], ["net_uit", "Terug"], ["zon", "Zon"], ["laden", "Batt. in"], ["ontladen", "Batt. uit"]]
       .filter(([k]) => k === "verbruik" || rollen.has(k));
     const cel = (w, k) => getal(w[k] || 0, 2);
+    // Bij een dag staat de tabel altijd per dagdeel; uren en kwartieren staan in de grafiek.
+    let regels = blokken.filter((b) => Object.keys(b.waarden).length)
+      .map((b) => ({ naam: tijd(b), deel: new Date(b.van).getHours() / 6 | 0, w: b.w, kosten: b.k?.totaal }));
+    if (dag) {
+      const delen = [];
+      for (const r of regels) {
+        const d = (delen[r.deel] ??= { naam: DAGDELEN[r.deel], w: {} });
+        for (const [k, v] of Object.entries(r.w)) d.w[k] = (d.w[k] || 0) + v;
+        if (r.kosten !== undefined) d.kosten = (d.kosten || 0) + r.kosten;
+      }
+      regels = delen.filter(Boolean);
+    }
     uit += `<details data-d="alles"><summary>Alle waarden</summary><div class="schuif"><table>
       <thead><tr><th></th>${kolommen.map(([, n]) => `<th>${n} kWh</th>`).join("")}${geld.length ? "<th>Kosten</th>" : ""}</tr></thead>
-      <tbody>${blokken.filter((b) => Object.keys(b.waarden).length)
-        .map((b) => `<tr><td>${tijd(b)}</td>${kolommen.map(([k]) => `<td>${cel(b.w, k)}</td>`).join("")}${geld.length ? `<td>${b.k?.totaal === undefined ? "–" : euro(b.k.totaal)}</td>` : ""}</tr>`).join("")}
+      <tbody>${regels
+        .map((r) => `<tr><td>${r.naam}</td>${kolommen.map(([k]) => `<td>${cel(r.w, k)}</td>`).join("")}${geld.length ? `<td>${r.kosten === undefined ? "–" : euro(r.kosten)}</td>` : ""}</tr>`).join("")}
         <tr class="som"><td>Totaal</td>${kolommen.map(([k]) => `<td>${cel(som, k)}</td>`).join("")}${geld.length ? `<td>${euro(totaal)}</td>` : ""}</tr></tbody>
-    </table></div></details>
-    <details data-d="uitleg"><summary>Hoe wordt dit berekend?</summary>
-      <p>Verbruik is wat van het net, van de zon en uit de batterij kwam, min wat terug naar het net of de batterij in ging.
-      Eigen zon is de opwek die niet is teruggeleverd.</p>
-      <p>Kosten zijn verbruik maal het tarief van dat moment. Bespaard door batterij is de rekening zonder batterij min de rekening met batterij.
-      Per uur of dag kan dat negatief zijn, omdat geladen stroom pas later wordt gebruikt. Vaste kosten staan alleen bij maand en jaar.</p>
-      <p>Tot 2027 wordt bij salderen de teruglevering over het contractjaar verrekend; bedragen per dag of maand zijn dan een benadering.</p>
-      <p>Na een herstart of storing is gemist verbruik verdeeld over de gemiste tijd; dat staat als geschat, en is in de grafiek gearceerd.
-      Van vóór de installatie zijn alleen uurwaarden bewaard.</p>
-    </details>`;
+    </table></div></details>`;
     return uit;
   }
 

@@ -48,6 +48,8 @@ def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, A
         raise Fout("De einddatum ligt voor de begindatum")
     g = t.get("gegevens") or {}
     uit: dict[str, Any] = {"vast_per_maand": _getal(g, "vast_per_maand")}
+    if abs(uit["vast_per_maand"]) > 1000:
+        raise Fout("De vaste kosten per maand lijken te hoog; staat de komma goed?")
     if soort == "warmte":
         uit["prijs_per_gj"] = _getal(g, "prijs_per_gj", True)
     else:
@@ -68,12 +70,15 @@ def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, A
         uit["vergoeding"] = _getal(g, "vergoeding")
         uit["terugleverkosten"] = _getal(g, "terugleverkosten")
         uit["salderen"] = bool(g.get("salderen"))
-        jaarstart = g.get("jaarstart") or "01-01"
-        try:
-            date.fromisoformat(f"2000-{jaarstart}")
-        except ValueError:
-            raise Fout("Begin van het contractjaar is geen datum") from None
-        uit["jaarstart"] = jaarstart
+        if uit["salderen"] and (start := str(g.get("contractstart") or "").strip()):
+            try:
+                dag, maand = map(int, start.replace("/", "-").split("-"))
+                date(2000, maand, dag)
+            except ValueError:
+                raise Fout(
+                    "Vul het begin van het contract in als dag-maand, zoals 27-07"
+                ) from None
+            uit["contractstart"] = f"{dag:02d}-{maand:02d}"
     for a in anderen:
         if a["soort"] != soort or a.get("id") == t.get("id"):
             continue
@@ -184,21 +189,64 @@ def prijs_op(
     )
 
 
+def _op_dag(start: tuple[int, int], jaar: int) -> date:
+    try:
+        return date(jaar, start[1], start[0])
+    except ValueError:  # 29 februari
+        return date(jaar, 3, 1)
+
+
+def _contractstart(t: dict) -> tuple[int, int]:
+    """(dag, maand): die van de periode zelf, tenzij er een andere bij staat."""
+    if start := t["gegevens"].get("contractstart"):
+        dag, maand = start.split("-")
+        return int(dag), int(maand)
+    van = date.fromisoformat(t["van"])
+    return van.day, van.month
+
+
 def contractjaar(tarieven: list[dict], d: date) -> tuple[date, date] | None:
-    """Eerste dag en de dag erna van het salderingsjaar, als er gesaldeerd wordt."""
-    g = tarief_op(tarieven, "stroom", d)
-    if not g or not g["salderen"] or d >= EINDE_SALDEREN:
+    """Eerste dag en de dag erna van het salderingsjaar, als er gesaldeerd wordt.
+
+    Loopt van het begin van het contract (of de verjaardag ervan) tot een jaar
+    later, het einde van het contract of het einde van het salderen.
+    """
+    iso = d.isoformat()
+    t = next(
+        (
+            t
+            for t in tarieven
+            if t["soort"] == "stroom"
+            and t["van"] <= iso
+            and (not t["tot"] or iso <= t["tot"])
+        ),
+        None,
+    )
+    if not t or not t["gegevens"]["salderen"] or d >= EINDE_SALDEREN:
         return None
-    maand, dag = map(int, g["jaarstart"].split("-"))
-
-    def op(jaar: int) -> date:
-        try:
-            return date(jaar, maand, dag)
-        except ValueError:  # 29 februari
-            return date(jaar, 3, 1)
-
-    begin = op(d.year) if op(d.year) <= d else op(d.year - 1)
-    return begin, min(op(begin.year + 1), EINDE_SALDEREN)
+    start = _contractstart(t)
+    begin = _op_dag(start, d.year)
+    if begin > d:
+        begin = _op_dag(start, d.year - 1)
+    eind = min(_op_dag(start, begin.year + 1), EINDE_SALDEREN)
+    # Een prijswijziging binnen het contract is een aansluitende periode waarbij
+    # hetzelfde begin is ingevuld; anders is het een nieuw contract.
+    while t and t["tot"]:
+        na = date.fromisoformat(t["tot"]) + timedelta(days=1)
+        t = next(
+            (
+                x
+                for x in tarieven
+                if x["soort"] == "stroom"
+                and x["van"] == na.isoformat()
+                and x["gegevens"].get("contractstart")
+                and _contractstart(x) == start
+            ),
+            None,
+        )
+        if t is None:
+            eind = min(eind, na)
+    return begin, eind
 
 
 def saldeerdeel(ingekocht: float, teruggeleverd: float) -> float:

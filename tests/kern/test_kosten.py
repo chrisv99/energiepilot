@@ -53,7 +53,7 @@ def test_salderen_stopt_in_2027():
 
 
 def test_salderen_met_overschot():
-    t = [tarief(salderen=True, jaarstart="03-01")]
+    t = [tarief(salderen=True, contractstart="01-03")]
     r = reken(t, {"net_uit": 1}, "2026-03-03T12:00", {date(2026, 3, 1): (0.5, 0.5)})
     assert r["totaal"] == pytest.approx(-(0.5 * 0.30 + 0.5 * 0.05))
     assert k.contractjaar(t, date(2026, 2, 1)) == (date(2025, 3, 1), date(2026, 3, 1))
@@ -131,3 +131,42 @@ def test_warmte_uit_standen_en_maanden():
 def test_nieuwe_warmtemeter_telt_niet():
     d = k.warmte_per_dag([("2026-01-01", 90, False), ("2026-02-01", 2, True)], {})
     assert d == {}
+
+
+def test_salderen_begint_met_het_contract():
+    """Verbruik van voor het contract telt niet mee."""
+    t = [tarief("2026-07-27", "2026-12-31", salderen=True)]
+    jaar = (date(2026, 7, 27), date(2027, 1, 1))
+    assert k.contractjaar(t, date(2026, 7, 27)) == jaar
+    assert k.contractjaar(t, date(2026, 12, 31)) == jaar
+    assert k.contractjaar(t, date(2026, 7, 26)) is None
+    # Een oud bewaard veld doet er niet meer toe.
+    t[0]["gegevens"]["jaarstart"] = "01-01"
+    assert k.contractjaar(t, date(2026, 8, 1)) == jaar
+
+
+def test_salderen_over_prijswijziging_en_overstap():
+    een = tarief("2025-03-10", "2025-06-30", salderen=True)
+    twee = tarief("2025-07-01", "2025-11-30", salderen=True, contractstart="10-3")
+    nieuw = tarief("2025-12-01", None, salderen=True)
+    t = [een, twee, nieuw]
+    oud = (date(2025, 3, 10), date(2025, 12, 1))
+    assert k.contractjaar(t, date(2025, 4, 1)) == oud
+    assert k.contractjaar(t, date(2025, 8, 1)) == oud
+    assert k.contractjaar(t, date(2026, 1, 5)) == (date(2025, 12, 1), date(2026, 12, 1))
+    assert k.contractjaar(t, date(2026, 12, 5)) == (date(2026, 12, 1), date(2027, 1, 1))
+
+
+def test_onmogelijke_invoer_geweigerd():
+    with pytest.raises(k.Fout):
+        tarief(vast_per_maand=5202)
+    with pytest.raises(k.Fout):
+        tarief(salderen=True, contractstart="07-27")
+
+
+def test_contract_langer_dan_een_jaar():
+    een = tarief("2024-03-10", "2025-06-30", salderen=True)
+    twee = tarief("2025-07-01", None, salderen=True, contractstart="10-03")
+    jaar = (date(2025, 3, 10), date(2026, 3, 10))
+    assert k.contractjaar([een, twee], date(2025, 4, 1)) == jaar
+    assert k.contractjaar([een, twee], date(2025, 8, 1)) == jaar

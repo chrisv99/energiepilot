@@ -61,7 +61,7 @@ maand, dag, uur of kwartier.
 
 - Jaar, maand en dag; tik of klik op een staaf om in te zoomen. Een dag is te zien in kwartieren, uren of dagdelen.
 - Tegels met kosten, bespaard door batterij, verbruik, van het net, teruglevering, zonopwek en batterij in en uit.
-- Uitklapbaar een tabel met alle waarden.
+- Uitklapbaar een tabel met alle waarden, bij een dag per dagdeel.
 - Grafiek met eigen zon, batterij en net; wat geschat is, is gearceerd.
 - Grafieken met inkoopprijs, kosten stroom, bespaard door batterij en kosten stadsverwarming.
 - Per apparaat het verbruik, het aandeel, de gemiddelde prijs en de kosten.
@@ -79,7 +79,7 @@ kWh te zien.
 - **Meterstanden:** stand of maandverbruik van de stadsverwarming in GJ. Warmte is alleen per maand en jaar te zien.
 - **Bedragen** worden steeds opnieuw berekend; een tarief achteraf wijzigen verandert de bedragen en niet het verbruik.
 - **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.
-- **Salderen** (tot 2027) wordt over het contractjaar verrekend; dag- en maandbedragen zijn dan een benadering.
+- **Salderen** (tot 2027) wordt verrekend vanaf het begin van het contract, per contractjaar. Dat is de begindatum van de periode, of een ingevulde dag en maand als de prijs tijdens het contract wijzigde. Dag- en maandbedragen zijn dan een benadering.
 - **Dynamisch:** beursprijzen worden bewaard vanaf de installatie. Voor eerdere dagen is er geen prijs, en dat staat erbij.
 - Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
 

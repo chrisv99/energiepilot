@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 (29 december 2026)
+
+- Salderen gaat in op de begindatum van het contract; verbruik van daarvoor telt niet meer mee
+- Het begin van het contract vul je in als dag-maand; het veld verschijnt nu zodra je salderen aanvinkt
+- Onwaarschijnlijk hoge vaste kosten worden geweigerd, bijvoorbeeld door een vergeten komma
+- De tabel met alle waarden staat bij een dag per dagdeel
+- Uitleg over de berekening uit de kaart gehaald
+
 ## 0.4.0 (29 december 2026)
 
 - Tarieven per periode: vast, vast met normaal en dal, of dynamisch; achteraf te wijzigen
