@@ -24,6 +24,17 @@ const KLEUR = {
   vast: "#888780",
   prijs: "var(--primary-color)",
 };
+// Kerncijfers bovenin: dezelfde kleuren als de dashboards van Accupilot en Accustrategie.
+const TEGEL = {
+  verbruik: "#378ADD",
+  net_in: "var(--red-color, #f44336)",
+  net_uit: "var(--green-color, #4caf50)",
+  zon: "#EF9F27",
+  laden: "#378ADD",
+  ontladen: "var(--green-color, #4caf50)",
+};
+// Een bedrag is groen als het geld oplevert en rood als het geld kost.
+const geldkleur = (v) => (v > 0.0049 ? KLEUR.opbrengst : v < -0.0049 ? KLEUR.verlies : "");
 
 // Velden van de formulieren: [naam, label, soort].
 const STROOM = {
@@ -380,15 +391,15 @@ class EnergiepilotCard extends HTMLElement {
     const totaal = som_van(geld, "totaal") + extra.vast - extra.vermindering;
     const bespaard = som_van(geld, "bespaard");
     const tegels = [
-      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten", totaal < 0 ? KLEUR.opbrengst : ""],
-      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij", bespaard > 0.004 ? KLEUR.opbrengst : bespaard < -0.004 ? KLEUR.verlies : ""],
-      warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`, ""],
-      data.meters.length && ["Verbruik", kwh(som.verbruik || 0), `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`],
-      rollen.has("net_in") && ["Van het net", kwh(som.net_in || 0), "ingekocht"],
-      rollen.has("net_uit") && ["Teruglevering", kwh(som.net_uit || 0), "naar het net"],
-      rollen.has("zon") && ["Zonopwek", kwh(som.zon || 0), `${deel(som.eigen_zon || 0, som.zon)}% zelf gebruikt`],
-      rollen.has("laden") && ["Batterij in", kwh(som.laden || 0), "geladen"],
-      rollen.has("ontladen") && ["Batterij uit", kwh(som.ontladen || 0), "ontladen"],
+      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten", geldkleur(-totaal)],
+      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij", geldkleur(bespaard)],
+      warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`, geldkleur(-som_van(warm, "totaal"))],
+      data.meters.length && ["Verbruik", kwh(som.verbruik || 0), `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`, TEGEL.verbruik],
+      rollen.has("net_in") && ["Van het net", kwh(som.net_in || 0), "ingekocht", TEGEL.net_in],
+      rollen.has("net_uit") && ["Teruglevering", kwh(som.net_uit || 0), "naar het net", TEGEL.net_uit],
+      rollen.has("zon") && ["Zonopwek", kwh(som.zon || 0), `${deel(som.eigen_zon || 0, som.zon)}% zelf gebruikt`, TEGEL.zon],
+      rollen.has("laden") && ["Batterij in", kwh(som.laden || 0), "geladen", TEGEL.laden],
+      rollen.has("ontladen") && ["Batterij uit", kwh(som.ontladen || 0), "ontladen", TEGEL.ontladen],
     ].filter(Boolean)
       .map(([naam, waarde, onder, kleur]) => `<article><div class="klein">${naam}</div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div><small>${onder}</small></article>`)
       .join("");

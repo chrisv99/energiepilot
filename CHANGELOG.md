@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3 (30 december 2026)
+
+- Kleuren bij de kerncijfers bovenin: kosten rood, opbrengst groen, en een eigen kleur voor verbruik, net, zon en batterij
+
 ## 0.4.2 (29 december 2026)
 
 - Tarieven: vermindering energiebelasting per jaar, bij elk stroomcontract en verrekend per dag
