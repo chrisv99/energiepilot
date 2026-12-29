@@ -41,6 +41,7 @@ begint.
 
 - Elke minuut worden de meterstanden gelezen en de toename bij het lopende kwartier opgeteld.
 - Bij de eerste start worden de 5-minutenwaarden overgenomen die Home Assistant nog heeft, meestal ongeveer tien dagen.
+- Van daarvoor worden de uurwaarden overgenomen, standaard alles wat er is. Opnieuw overnemen telt niets dubbel.
 - Na een herstart of storing wordt het gemiste verbruik over de gemiste kwartieren verdeeld en als geschat bewaard. Het totaal blijft gelijk aan de meterstand.
 - Een onmogelijke sprong of daling telt pas mee als hij een kwartier aanhoudt. Een teller die overloopt, stilstaat of opnieuw begint wordt herkend.
 - Per meter is een maximaal vermogen in te stellen. Meer dan dat kan er nooit bij komen.
@@ -49,7 +50,11 @@ begint.
 | Sensor | Toont |
 |---|---|
 | Laatst opgeslagen | Wanneer er voor het laatst is opgeslagen |
+| Gegevens vanaf | De eerste dag waarvan er gegevens zijn |
 | Afwijkingen | Hoeveel vreemde waarden zijn opgevangen, met de laatste tien als attribuut |
+
+De actie `energiepilot.haal_op` geeft het verbruik per meter terug, per jaar,
+maand, dag, uur of kwartier.
 
 ## Gegevens
 

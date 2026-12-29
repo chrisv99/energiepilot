@@ -15,7 +15,6 @@ import logging
 import sqlite3
 
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
@@ -33,7 +32,9 @@ from .const import (
     STIL_KWH,
     ZON,
 )
+from .historie import lees
 from .kern.controle import Meterstaat, Uitkomst, verwerk
+from .kern.historie import Historie, Reeks, stilgevallen
 from .kern.meten import KWARTIER_S, bewezen_zon, daglicht, verdeel
 from .opslag import Database, Schrijf
 
@@ -52,6 +53,7 @@ class Meter:
     id: int = 0
     staat: Meterstaat | None = None
     geteld: float = 0.0
+    ondergrens: float = 0.0  # daarvoor telde een voorganger
     laatst_goed: float | None = None
 
     def rij(self) -> dict[str, str]:
@@ -75,7 +77,8 @@ class Meetdienst:
         self.laatst_opgeslagen: datetime | None = None
         self.afwijkingen: list[dict] = []
         self.aantal_afwijkingen = 0
-        self._licht = daglicht(hass.config.latitude, hass.config.longitude)
+        self.eerste: int | None = None
+        self.licht = daglicht(hass.config.latitude, hass.config.longitude)
         self._wacht: dict[int, Schrijf] = {}
         self._prijzen: dict[int, tuple[int, float]] = {}
         self._prijzen_bekend: list[tuple[int, int, float]] = []
@@ -93,6 +96,7 @@ class Meetdienst:
             for m in self.meters:
                 m.id = ids[(m.rol, m.entiteit)]
                 m.staat = self.db.staat(m.id)
+                m.ondergrens = self.db.historie(m.id).get("ondergrens", 0.0)
             self._lees_afwijkingen()
 
         await self.hass.async_add_executor_job(laad)
@@ -107,36 +111,17 @@ class Meetdienst:
         """
         nu = dt_util.utcnow()
         grens = nu - timedelta(days=OVERNEMEN_DAGEN)
+        reeksen: dict[int, Reeks] = {}
         try:
-            rijen = await get_instance(self.hass).async_add_executor_job(
-                statistics_during_period,
-                self.hass,
-                grens,
-                None,
-                {m.entiteit for m in self.meters},
-                "5minute",
-                {"energy": "kWh"},
-                {"state"},
-            )
+            for m in self.meters:
+                reeksen[m.id] = await get_instance(self.hass).async_add_executor_job(
+                    lees, self.hass, m.entiteit, grens, nu, "5minute"
+                )
         except Exception:
             _LOGGER.exception("Waarden van Home Assistant overnemen is mislukt")
             return
-        reeksen = {
-            m.id: [
-                (r["end"], r["state"])
-                for r in rijen.get(m.entiteit, [])
-                if r.get("state") is not None and r["end"] <= nu.timestamp()
-            ]
-            for m in self.meters
-        }
-        # Stond Home Assistant uit, dan vult de recorder die tijd met de oude
-        # stand. Dat herken je eraan dat geen enkele meter beweegt.
-        levend = {
-            ts
-            for r in reeksen.values()
-            for (_, a), (ts, b) in zip(r, r[1:], strict=False)
-            if a != b
-        }
+        net = [r for m in self.meters if m.rol == NET_IN for r in reeksen[m.id]]
+        stil = stilgevallen(reeksen.values(), sorted(net))
 
         def reken() -> list[Schrijf]:
             uit = []
@@ -144,7 +129,7 @@ class Meetdienst:
                 s = m.staat
                 regel = Schrijf(m.id, s, overgenomen=True)
                 for i, (ts, stand) in enumerate(reeksen[m.id]):
-                    if (s.ts is not None and ts <= s.ts) or (i and ts not in levend):
+                    if ts <= max(s.ts or 0, m.ondergrens) or (i and ts in stil):
                         continue
                     self._voeg_toe(m, regel, verwerk(s, ts, stand, m.max_kw))
                     regel.standen.append((int(ts), stand))
@@ -155,6 +140,17 @@ class Meetdienst:
         for regel in await self.hass.async_add_executor_job(reken):
             self._zet_klaar(regel)
         await self.async_schrijf()
+
+    async def async_zet_historie(
+        self, meter: int, h: Historie | None, voortgang: dict
+    ) -> None:
+        def schrijf() -> None:
+            self.db.schrijf_historie(meter, h, voortgang)
+            self._lees_afwijkingen()
+
+        async with self._slot:
+            await self.hass.async_add_executor_job(schrijf)
+        self._meld()
 
     # ── meten ──
     async def async_minuut(self, nu: datetime) -> None:
@@ -179,7 +175,7 @@ class Meetdienst:
 
     def _voeg_toe(self, m: Meter, regel: Schrijf, uit: Uitkomst) -> None:
         m.geteld += sum(t.kwh for t in uit.toenames)
-        licht = self._licht if m.rol == ZON else None
+        licht = self.licht if m.rol == ZON else None
         regel.neem_op(
             Schrijf(
                 m.id, m.staat, verdeel(uit, KWARTIER_S, licht), list(uit.afwijkingen)
@@ -234,12 +230,17 @@ class Meetdienst:
             self._schrijffout = False
             self.laatst_opgeslagen = dt_util.utcnow()
         self._melding("schrijffout", self._schrijffout)
+        self._meld()
+
+    @callback
+    def _meld(self) -> None:
         for f in self._luisteraars:
             f()
 
     def _lees_afwijkingen(self) -> None:
         self.afwijkingen = self.db.afwijkingen(10)
         self.aantal_afwijkingen = self.db.aantal_afwijkingen()
+        self.eerste = self.db.eerste()
 
     async def async_pauzeer(self) -> None:
         """Schrijf alles weg en laat het bestand met rust (back-up)."""

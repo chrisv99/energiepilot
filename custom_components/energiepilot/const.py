@@ -13,6 +13,7 @@ APPARAAT = "apparaat"
 
 ZON_VERMOGEN = "zon_vermogen"
 PRIJS = "prijs"
+HISTORIE_VANAF = "historie_vanaf"
 MAX_NET = "max_net"
 MAX_ZON = "max_zon"
 MAX_BATTERIJ = "max_batterij"

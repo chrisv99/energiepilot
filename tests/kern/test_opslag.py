@@ -80,3 +80,34 @@ def test_nieuwere_versie_blijft_heel(tmp_path) -> None:
     with pytest.raises(TeNieuw):
         Database(tmp_path).open()
     assert not list(tmp_path.glob("beschadigd*"))
+
+
+def test_van_versie_1(tmp_path) -> None:
+    """De database van 0.1.0 wordt bijgewerkt zonder verlies."""
+    d = Database(tmp_path)
+    d.open()
+    m = d.zet_meters([NET])[("net_in", "sensor.a")]
+    d.schrijf([regel(m, 1.5)], 900)
+    d.db.execute("ALTER TABLE meter DROP COLUMN historie")
+    d.db.execute("PRAGMA user_version = 1")
+    d.sluit()
+    d.open()
+    assert d.historie(m) == {}
+    assert d.verbruik(0, 1800)[0]["hoeveelheid"] == 1.5
+    d.sluit()
+
+
+def test_vervangen_sensor_telt_niet_dubbel(db) -> None:
+    oud = db.zet_meters([NET])[("net_in", "sensor.a")]
+    db.schrijf([regel(oud, 1, ts=5000.0)], 900)
+    nieuw = {**NET, "bron": "sensor.b"}
+    b = db.zet_meters([nieuw])[("net_in", "sensor.b")]
+    assert db.historie(b)["ondergrens"] == 5000.0
+    db.schrijf([regel(b, 1, ts=9000.0)], 900)
+    # Terug naar de oude: die begint opnieuw waar de andere ophield.
+    db.zet_meters([NET])
+    assert db.staat(oud).ts is None
+    assert db.historie(oud)["ondergrens"] == 9000.0
+    # Erbij in plaats van in de plaats van: gewoon alles.
+    c = db.zet_meters([NET, {**NET, "rol": "zon", "bron": "sensor.z"}])
+    assert db.historie(c[("zon", "sensor.z")]) == {}

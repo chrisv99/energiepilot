@@ -48,6 +48,16 @@
         "data_description": {
           "prijs": "The Nord Pool sensor, without surcharges and taxes."
         }
+      },
+      "historie": {
+        "title": "History",
+        "description": "Home Assistant has hourly values since:\n\n{bereik}\n\nThey are imported in the background, without counting anything twice.",
+        "data": {
+          "historie_vanaf": "Import since"
+        },
+        "data_description": {
+          "historie_vanaf": "Empty means everything available. A later date does not remove what was already imported."
+        }
       }
     },
     "error": {
@@ -115,12 +125,21 @@
       },
       "afwijkingen": {
         "name": "Anomalies"
+      },
+      "gegevens_vanaf": {
+        "name": "Data since"
       }
     }
   },
   "exceptions": {
     "te_nieuw": {
       "message": "The data comes from a newer version of Energiepilot. Update the integration."
+    },
+    "tot_voor_van": {
+      "message": "The end date is before the start date."
+    },
+    "niet_geladen": {
+      "message": "Energiepilot is not loaded."
     }
   },
   "issues": {
@@ -143,6 +162,37 @@
     "hersteld_leeg": {
       "title": "Database damaged",
       "description": "The database was damaged and there was no good copy. Energiepilot has started again; the damaged file is still in `{map}`. A Home Assistant backup may contain the old data."
+    }
+  },
+  "services": {
+    "haal_op": {
+      "name": "Get consumption",
+      "description": "Returns consumption per meter in kWh, with the estimated part.",
+      "fields": {
+        "van": {
+          "name": "From",
+          "description": "First day."
+        },
+        "tot": {
+          "name": "Up to and including",
+          "description": "Last day."
+        },
+        "per": {
+          "name": "Per",
+          "description": "Size of the blocks. Older days only have hours."
+        }
+      }
+    }
+  },
+  "selector": {
+    "per": {
+      "options": {
+        "jaar": "Year",
+        "maand": "Month",
+        "dag": "Day",
+        "uur": "Hour",
+        "kwartier": "Quarter"
+      }
     }
   }
 }

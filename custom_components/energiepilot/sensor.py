@@ -1,4 +1,4 @@
-"""Twee controlesensoren: loopt het opslaan, en wat is er opgevangen."""
+"""Controlesensoren: loopt het opslaan, hoe ver terug en wat is er opgevangen."""
 
 from __future__ import annotations
 
@@ -24,7 +24,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     async_add_entities(
-        [LaatstOpgeslagen(entry.runtime_data), Afwijkingen(entry.runtime_data)]
+        [
+            LaatstOpgeslagen(entry.runtime_data),
+            GegevensVanaf(entry.runtime_data),
+            Afwijkingen(entry.runtime_data),
+        ]
     )
 
 
@@ -53,6 +57,18 @@ class LaatstOpgeslagen(_Basis):
     @property
     def native_value(self):
         return self.dienst.laatst_opgeslagen
+
+
+class GegevensVanaf(_Basis):
+    _attr_translation_key = "gegevens_vanaf"
+    _attr_device_class = SensorDeviceClass.DATE
+
+    @property
+    def native_value(self):
+        ts = self.dienst.eerste
+        if ts is None:
+            return None
+        return dt_util.as_local(dt_util.utc_from_timestamp(ts)).date()
 
 
 class Afwijkingen(_Basis):

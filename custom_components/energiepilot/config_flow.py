@@ -17,9 +17,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector as sel
 import voluptuous as vol
 
-from . import bronnen
+from . import bronnen, historie
 from .const import (
     DOMAIN,
+    HISTORIE_VANAF,
     LADEN,
     MAX_APPARAAT,
     MAX_BATTERIJ,
@@ -36,7 +37,13 @@ from .const import (
 )
 
 METERS = (NET_IN, NET_UIT, ZON, LADEN, ONTLADEN)
-VOLGORDE = {"net": "zon", "zon": "batterij", "batterij": "prijzen", "prijzen": None}
+VOLGORDE = {
+    "net": "zon",
+    "zon": "batterij",
+    "batterij": "prijzen",
+    "prijzen": "historie",
+    "historie": None,
+}
 
 ENERGIE = sel.EntitySelectorConfig(domain="sensor", device_class="energy")
 _meters = sel.EntitySelector({**ENERGIE, "multiple": True})
@@ -78,6 +85,7 @@ STAPPEN = {
         }
     ),
     "prijzen": vol.Schema({vol.Optional(PRIJS): _sensor}),
+    "historie": vol.Schema({vol.Optional(HISTORIE_VANAF): sel.DateSelector()}),
 }
 APPARAAT_SCHEMA = vol.Schema(
     {
@@ -148,8 +156,22 @@ class EnergiepilotFlow(ConfigFlow, domain=DOMAIN):
                 schema, invoer if invoer is not None else self.data
             ),
             errors=fouten,
+            description_placeholders=(
+                {"bereik": await self._bereik()} if stap == "historie" else None
+            ),
             last_step=VOLGORDE[stap] is None,
         )
+
+    async def _bereik(self) -> str:
+        """Per sensor vanaf wanneer Home Assistant uurwaarden heeft."""
+        eids = [e for r in METERS for e in self.data.get(r, [])]
+        begin = await historie.async_begin(self.hass, eids)
+        regels = []
+        for e in eids:
+            st = self.hass.states.get(e)
+            dag = begin[e].strftime("%d-%m-%Y") if e in begin else "–"
+            regels.append(f"- {st.name if st else e}: {dag}")
+        return "\n".join(regels)
 
     def _zonder(self, schema: vol.Schema) -> dict[str, Any]:
         velden = {str(k) for k in schema.schema}
@@ -174,6 +196,9 @@ class EnergiepilotFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_prijzen(self, invoer: Any = None) -> ConfigFlowResult:
         return await self._stap("prijzen", invoer)
+
+    async def async_step_historie(self, invoer: Any = None) -> ConfigFlowResult:
+        return await self._stap("historie", invoer)
 
 
 class ApparaatFlow(ConfigSubentryFlow):

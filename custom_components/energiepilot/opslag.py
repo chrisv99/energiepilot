@@ -22,11 +22,12 @@ import threading
 from typing import Any
 
 from .kern.controle import Afwijking, Meterstaat
-from .kern.meten import Blok
+from .kern.historie import Historie
+from .kern.meten import KWARTIER_S, UUR_S, Blok
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSIE = 1
+VERSIE = 2
 KOPIEEN = 4
 STAND_DAGEN = 60
 
@@ -40,6 +41,7 @@ CREATE TABLE meter (
     eenheid TEXT NOT NULL,
     actief INTEGER NOT NULL DEFAULT 1,
     staat TEXT,
+    historie TEXT,
     UNIQUE (rol, bron)
 );
 CREATE TABLE verbruik (
@@ -149,6 +151,11 @@ class Database:
                 db.executescript(
                     f"BEGIN; {SCHEMA} PRAGMA user_version = {VERSIE}; COMMIT;"
                 )
+            elif versie == 1:
+                db.executescript(
+                    "BEGIN; ALTER TABLE meter ADD COLUMN historie TEXT; "
+                    "PRAGMA user_version = 2; COMMIT;"
+                )
         except BaseException:
             db.close()
             raise
@@ -232,10 +239,13 @@ class Database:
     def zet_meters(self, meters: Iterable[dict[str, str]]) -> dict[tuple, int]:
         """Maak of heractiveer deze meters; andere worden niet meer gemeten.
 
-        Hun gegevens blijven staan.
+        Hun gegevens blijven staan. Vervangt een meter een andere met dezelfde
+        rol (of een apparaat met dezelfde naam), dan telt hij pas vanaf de
+        laatste meting van zijn voorganger, anders zou die tijd dubbel tellen.
         """
         ids: dict[tuple, int] = {}
         with self._transactie() as db:
+            liep = {r[0] for r in db.execute("SELECT id FROM meter WHERE actief = 1")}
             db.execute("UPDATE meter SET actief = 0")
             for m in meters:
                 db.execute(
@@ -247,7 +257,108 @@ class Database:
                 ids[(m["rol"], m["bron"])] = db.execute(
                     "SELECT id FROM meter WHERE rol = :rol AND bron = :bron", m
                 ).fetchone()[0]
+            for id_ in ids.values():
+                if id_ in liep:
+                    continue
+                gestopt = db.execute(
+                    "SELECT v.staat FROM meter v JOIN meter n ON n.id = ? "
+                    "WHERE v.actief = 0 AND v.rol = n.rol "
+                    "AND (v.rol <> 'apparaat' OR v.naam = n.naam)",
+                    (id_,),
+                ).fetchall()
+                laatst = [json.loads(r[0]).get("ts") for r in gestopt if r[0]]
+                vanaf = max((t for t in laatst if t), default=None)
+                eigen = db.execute(
+                    "SELECT staat FROM meter WHERE id = ?", (id_,)
+                ).fetchone()[0]
+                eigen_ts = json.loads(eigen).get("ts") if eigen else None
+                if vanaf is not None and (eigen_ts is None or eigen_ts < vanaf):
+                    db.execute(
+                        "UPDATE meter SET staat = NULL, historie = ? WHERE id = ?",
+                        (json.dumps({"ondergrens": vanaf}), id_),
+                    )
         return ids
+
+    def historie(self, meter: int) -> dict[str, Any]:
+        """Hoe ver het overnemen van deze meter is, met de naad als die er is."""
+        with self._slot:
+            rij = self.db.execute(
+                "SELECT historie FROM meter WHERE id = ?", (meter,)
+            ).fetchone()
+            h = json.loads(rij[0]) if rij and rij[0] else {}
+            if "naad" not in h:
+                naad = self.db.execute(
+                    "SELECT ts, stand FROM stand WHERE meter = ? AND ts > ? "
+                    "ORDER BY ts LIMIT 1",
+                    (meter, h.get("ondergrens", 0)),
+                ).fetchone()
+                if naad:
+                    h["naad"] = list(naad)
+        return h
+
+    def schrijf_historie(
+        self, meter: int, h: Historie | None, voortgang: dict[str, Any]
+    ) -> None:
+        """Vervang de uren van deze meter. Wat ouder is dan `h.eerste` blijft staan.
+
+        Verbeterde waarden blijven ook staan.
+        """
+        with self._transactie() as db:
+            db.execute(
+                "UPDATE meter SET historie = ? WHERE id = ?",
+                (json.dumps(voortgang), meter),
+            )
+            if h is None:
+                return
+            db.execute(
+                "DELETE FROM verbruik WHERE meter = ? AND duur = ? "
+                "AND start >= ? AND start < ? AND kwaliteit <> 'verbeterd'",
+                (meter, UUR_S, h.eerste, h.grens),
+            )
+            db.execute(
+                "DELETE FROM afwijking WHERE meter = ? AND van >= ? AND tot <= ?",
+                (meter, h.eerste, h.grens),
+            )
+            db.executemany(
+                "INSERT OR IGNORE INTO verbruik VALUES (?, ?, ?, ?, ?, ?)",
+                self._rijen(meter, h.uren, UUR_S, True),
+            )
+            self._tel_op(db, self._rijen(meter, h.kwartieren, KWARTIER_S, True))
+            self._zet_afwijkingen(db, meter, h.afwijkingen)
+
+    @staticmethod
+    def _rijen(meter: int, blokken: dict[int, Blok], duur: int, overgenomen: bool):
+        gewoon = "overgenomen" if overgenomen else "gemeten"
+        return [
+            (meter, s, duur, b.kwh, b.gedekt_s, "geschat" if b.geschat else gewoon)
+            for s, b in blokken.items()
+        ]
+
+    @staticmethod
+    def _tel_op(db: sqlite3.Connection, rijen: Iterable[tuple]) -> None:
+        db.executemany(
+            "INSERT INTO verbruik VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT DO UPDATE SET "
+            "hoeveelheid = hoeveelheid + excluded.hoeveelheid, "
+            "gedekt_s = gedekt_s + excluded.gedekt_s, "
+            "kwaliteit = CASE WHEN kwaliteit = 'gemeten' "
+            "THEN excluded.kwaliteit ELSE kwaliteit END",
+            rijen,
+        )
+
+    @staticmethod
+    def _zet_afwijkingen(
+        db: sqlite3.Connection, meter: int, afwijkingen: Iterable[Afwijking]
+    ) -> None:
+        db.executemany(
+            "INSERT INTO afwijking "
+            "(meter, van, tot, oud, nieuw, gebruikt, reden) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (meter, int(a.van), int(a.tot), a.oud, a.nieuw, a.gebruikt, a.reden)
+                for a in afwijkingen
+            ],
+        )
 
     def hernoem_bron(self, oud: str, nieuw: str) -> None:
         with self._transactie() as db:
@@ -278,46 +389,8 @@ class Database:
                     "UPDATE meter SET staat = ? WHERE id = ?",
                     (json.dumps(r.staat.naar_dict()), r.meter),
                 )
-                db.executemany(
-                    "INSERT INTO verbruik VALUES (?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT DO UPDATE SET "
-                    "hoeveelheid = hoeveelheid + excluded.hoeveelheid, "
-                    "gedekt_s = gedekt_s + excluded.gedekt_s, "
-                    "kwaliteit = CASE WHEN kwaliteit = 'gemeten' "
-                    "THEN excluded.kwaliteit ELSE kwaliteit END",
-                    [
-                        (
-                            r.meter,
-                            start,
-                            duur,
-                            b.kwh,
-                            b.gedekt_s,
-                            "geschat"
-                            if b.geschat
-                            else "overgenomen"
-                            if r.overgenomen
-                            else "gemeten",
-                        )
-                        for start, b in r.blokken.items()
-                    ],
-                )
-                db.executemany(
-                    "INSERT INTO afwijking "
-                    "(meter, van, tot, oud, nieuw, gebruikt, reden) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    [
-                        (
-                            r.meter,
-                            int(a.van),
-                            int(a.tot),
-                            a.oud,
-                            a.nieuw,
-                            a.gebruikt,
-                            a.reden,
-                        )
-                        for a in r.afwijkingen
-                    ],
-                )
+                self._tel_op(db, self._rijen(r.meter, r.blokken, duur, r.overgenomen))
+                self._zet_afwijkingen(db, r.meter, r.afwijkingen)
                 db.executemany(
                     "INSERT OR REPLACE INTO stand VALUES (?, ?, ?)",
                     [(r.meter, t, s) for t, s in r.standen],
@@ -360,6 +433,10 @@ class Database:
             ).fetchall()
         namen = ("id", "naam", "van", "tot", "oud", "nieuw", "gebruikt", "reden")
         return [dict(zip(namen, r, strict=True)) for r in rijen]
+
+    def eerste(self) -> int | None:
+        with self._slot:
+            return self.db.execute("SELECT min(start) FROM verbruik").fetchone()[0]
 
     def aantal_afwijkingen(self) -> int:
         with self._slot:

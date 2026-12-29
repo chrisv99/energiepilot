@@ -129,9 +129,13 @@ async def test_overnemen(hass, huis) -> None:
             stand = 1000 + i / 12 * 2
         net.append({"end": t0 + i * 300, "state": stand})
         zon.append({"end": t0 + i * 300, "state": 8000.0})
-    naam = "custom_components.energiepilot.meetdienst.statistics_during_period"
+    naam = "custom_components.energiepilot.historie.statistics_during_period"
     rijen = {"sensor.net_in": net, "sensor.zon": zon}
-    with patch(naam, return_value=rijen):
+
+    def geef(_h, _v, _t, _e, periode, *_):
+        return rijen if periode == "5minute" else {}
+
+    with patch(naam, side_effect=geef):
         await huis.start()
         v = await huis.verbruik()
         # Nog eens starten geeft niets dubbel.

@@ -48,6 +48,16 @@
         "data_description": {
           "prijs": "De Nord Pool-sensor, zonder opslag en belasting."
         }
+      },
+      "historie": {
+        "title": "Historie",
+        "description": "Home Assistant heeft uurwaarden vanaf:\n\n{bereik}\n\nZe worden op de achtergrond overgenomen, zonder iets dubbel te tellen.",
+        "data": {
+          "historie_vanaf": "Overnemen vanaf"
+        },
+        "data_description": {
+          "historie_vanaf": "Leeg is alles wat er is. Een latere datum haalt niets weg wat al is overgenomen."
+        }
       }
     },
     "error": {
@@ -115,12 +125,21 @@
       },
       "afwijkingen": {
         "name": "Afwijkingen"
+      },
+      "gegevens_vanaf": {
+        "name": "Gegevens vanaf"
       }
     }
   },
   "exceptions": {
     "te_nieuw": {
       "message": "De gegevens komen van een nieuwere versie van Energiepilot. Werk de integratie bij."
+    },
+    "tot_voor_van": {
+      "message": "De einddatum ligt voor de begindatum."
+    },
+    "niet_geladen": {
+      "message": "Energiepilot is niet geladen."
     }
   },
   "issues": {
@@ -143,6 +162,37 @@
     "hersteld_leeg": {
       "title": "Database beschadigd",
       "description": "De database was beschadigd en er was geen goede kopie. Energiepilot is opnieuw begonnen; het beschadigde bestand staat nog in `{map}`. Een back-up van Home Assistant kan de oude gegevens bevatten."
+    }
+  },
+  "services": {
+    "haal_op": {
+      "name": "Verbruik ophalen",
+      "description": "Geeft het verbruik per meter in kWh, met het deel dat geschat is.",
+      "fields": {
+        "van": {
+          "name": "Van",
+          "description": "Eerste dag."
+        },
+        "tot": {
+          "name": "Tot en met",
+          "description": "Laatste dag."
+        },
+        "per": {
+          "name": "Per",
+          "description": "Grootte van de blokken. Van oudere dagen zijn er alleen uren."
+        }
+      }
+    }
+  },
+  "selector": {
+    "per": {
+      "options": {
+        "jaar": "Jaar",
+        "maand": "Maand",
+        "dag": "Dag",
+        "uur": "Uur",
+        "kwartier": "Kwartier"
+      }
     }
   }
 }

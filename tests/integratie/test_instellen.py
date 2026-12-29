@@ -54,6 +54,9 @@ async def test_instellen(hass, huis) -> None:
     r = await c.async_configure(r["flow_id"], {"prijs": "sensor.net_in"})
     assert r["errors"] == {"prijs": "geen_prijzen"}
     r = await c.async_configure(r["flow_id"], {})
+    assert r["step_id"] == "historie"
+    assert "net in: –" in r["description_placeholders"]["bereik"]
+    r = await c.async_configure(r["flow_id"], {})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     assert r["data"]["max_zon"] == 4
     huis.entry = r["result"]
@@ -86,6 +89,7 @@ async def test_apparaat_en_opnieuw_instellen(hass, huis) -> None:
     )
     r = await c.async_configure(r["flow_id"], {"max_zon": 4})
     r = await c.async_configure(r["flow_id"], {"max_batterij": 10})
+    r = await c.async_configure(r["flow_id"], {})
     r = await c.async_configure(r["flow_id"], {})
     assert r["reason"] == "reconfigure_successful"
     await hass.async_block_till_done(wait_background_tasks=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import sqlite3
 
@@ -9,15 +10,18 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
+from .acties import registreer
 from .const import (
     APPARAAT,
     DOMAIN,
+    HISTORIE_VANAF,
     LADEN,
     MAX_APPARAAT,
     MAX_VAN_ROL,
@@ -30,9 +34,13 @@ from .const import (
     ZON,
     ZON_VERMOGEN,
 )
+from .historie import async_neem_over as neem_historie_over
 from .meetdienst import Meetdienst, Meter
 from .opslag import Database, TeNieuw
 
+_LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
 
 type EnergiepilotEntry = ConfigEntry[Meetdienst]
@@ -61,6 +69,11 @@ def _meters(entry: ConfigEntry) -> list[Meter]:
         for s in entry.subentries.values()
     ]
     return meters
+
+
+async def async_setup(hass: HomeAssistant, _config: dict) -> bool:
+    registreer(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bool:
@@ -93,7 +106,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
         await dienst.async_neem_over()
         if not dienst.actief:  # ondertussen al gestopt
             return
-        dienst.meet(dt_util.utcnow().timestamp())
+        # Ook als ruwe stand bewaren: daar sluit de historie op aan.
+        dienst.meet(dt_util.utcnow().timestamp(), True)
         await dienst.async_schrijf()
         entry.async_on_unload(
             async_track_time_change(hass, dienst.async_minuut, second=0)
@@ -103,6 +117,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
                 hass, dienst.async_onderhoud, hour=3, minute=17, second=30
             )
         )
+
+        entry.async_create_background_task(hass, historie(), "energiepilot historie")
+
+    async def historie() -> None:
+        try:
+            await neem_historie_over(hass, dienst, entry.data.get(HISTORIE_VANAF))
+        except Exception:
+            # Het meten gaat door; bij de volgende start opnieuw.
+            _LOGGER.exception("Historie overnemen is mislukt")
 
     entry.async_on_unload(async_at_started(hass, begin))
 

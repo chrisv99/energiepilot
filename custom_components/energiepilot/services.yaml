@@ -1,0 +1,22 @@
+haal_op:
+  fields:
+    van:
+      required: true
+      selector:
+        date:
+    tot:
+      required: true
+      selector:
+        date:
+    per:
+      required: true
+      default: dag
+      selector:
+        select:
+          translation_key: per
+          options:
+            - jaar
+            - maand
+            - dag
+            - uur
+            - kwartier
