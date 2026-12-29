@@ -1,0 +1,148 @@
+{
+  "config": {
+    "step": {
+      "net": {
+        "title": "Net",
+        "description": "Ingevuld vanuit je Energie-dashboard, als dat er is.",
+        "data": {
+          "net_in": "Verbruik",
+          "net_uit": "Teruglevering",
+          "max_net": "Maximaal vermogen"
+        },
+        "data_description": {
+          "net_in": "Een sensor, of twee als je meter normaal en dal apart telt.",
+          "max_net": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee."
+        }
+      },
+      "zon": {
+        "title": "Zon",
+        "description": "Heb je geen zonnepanelen, laat dit dan leeg.",
+        "data": {
+          "zon": "Totale opwek",
+          "zon_vermogen": "Huidig vermogen",
+          "max_zon": "Maximaal vermogen"
+        },
+        "data_description": {
+          "zon_vermogen": "Alleen om te merken dat de teller stilstaat. Telt nooit mee in de opwek of de kosten.",
+          "max_zon": "Het vermogen van je omvormer of panelen. Een grotere sprong van de teller telt niet mee."
+        }
+      },
+      "batterij": {
+        "title": "Batterij",
+        "description": "Heb je geen batterij, laat dit dan leeg.",
+        "data": {
+          "laden": "Geladen",
+          "ontladen": "Ontladen",
+          "max_batterij": "Maximaal vermogen"
+        },
+        "data_description": {
+          "max_batterij": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee."
+        }
+      },
+      "prijzen": {
+        "title": "Dynamische prijzen",
+        "description": "Alleen nodig bij een dynamisch contract.",
+        "data": {
+          "prijs": "Kale beursprijs"
+        },
+        "data_description": {
+          "prijs": "De Nord Pool-sensor, zonder opslag en belasting."
+        }
+      }
+    },
+    "error": {
+      "bestaat_niet": "Deze sensor bestaat niet.",
+      "geen_energie": "Kies een sensor in Wh, kWh of MWh.",
+      "geen_totaal": "Dit is geen totaalteller. Kies de sensor die steeds verder oploopt.",
+      "geen_vermogen": "Kies een sensor in W of kW.",
+      "geen_prijzen": "Deze sensor heeft geen prijslijst voor vandaag (raw_today).",
+      "prijs_eenheid": "Kies een sensor met de prijs per kWh in euro.",
+      "prijs_niet_kaal": "Deze sensor telt extra kosten mee. Kies de kale beursprijs; opslag en belasting horen bij het tarief.",
+      "dubbel": "Dezelfde sensor is twee keer gekozen."
+    },
+    "abort": {
+      "reconfigure_successful": "De instellingen zijn opgeslagen.",
+      "single_instance_allowed": "Energiepilot is al ingesteld."
+    }
+  },
+  "config_subentries": {
+    "apparaat": {
+      "entry_type": "Apparaat",
+      "initiate_flow": {
+        "user": "Apparaat toevoegen",
+        "reconfigure": "Apparaat wijzigen"
+      },
+      "step": {
+        "user": {
+          "title": "Apparaat toevoegen",
+          "data": {
+            "naam": "Naam",
+            "entiteit": "Totaal verbruik",
+            "max_apparaat": "Maximaal vermogen"
+          },
+          "data_description": {
+            "max_apparaat": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee."
+          }
+        },
+        "reconfigure": {
+          "title": "Apparaat wijzigen",
+          "data": {
+            "naam": "Naam",
+            "entiteit": "Totaal verbruik",
+            "max_apparaat": "Maximaal vermogen"
+          },
+          "data_description": {
+            "max_apparaat": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee."
+          }
+        }
+      },
+      "error": {
+        "bestaat_niet": "Deze sensor bestaat niet.",
+        "geen_energie": "Kies een sensor in Wh, kWh of MWh.",
+        "geen_totaal": "Dit is geen totaalteller. Kies de sensor die steeds verder oploopt.",
+        "al_gebruikt": "Deze sensor is al in gebruik.",
+        "naam_bezet": "Kies een naam die nog niet gebruikt is."
+      },
+      "abort": {
+        "reconfigure_successful": "Het apparaat is gewijzigd."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "laatst_opgeslagen": {
+        "name": "Laatst opgeslagen"
+      },
+      "afwijkingen": {
+        "name": "Afwijkingen"
+      }
+    }
+  },
+  "exceptions": {
+    "te_nieuw": {
+      "message": "De gegevens komen van een nieuwere versie van Energiepilot. Werk de integratie bij."
+    }
+  },
+  "issues": {
+    "geen_waarde": {
+      "title": "{naam} geeft geen waarde",
+      "description": "`{sensor}` geeft al meer dan zes uur geen meterstand. Komt de sensor terug, dan wordt het gemiste verbruik aangevuld en verdwijnt deze melding."
+    },
+    "zon_stil": {
+      "title": "De zonneteller staat stil",
+      "description": "Er is zonopwek, maar `{sensor}` loopt niet op. Loopt de teller weer, dan wordt de gemiste opwek aangevuld en verdwijnt deze melding."
+    },
+    "schrijffout": {
+      "title": "Opslaan lukt niet",
+      "description": "Energiepilot kan niet naar de schijf schrijven. Controleer de vrije ruimte. De metingen blijven in het geheugen tot het weer lukt."
+    },
+    "hersteld": {
+      "title": "Database teruggezet",
+      "description": "De database was beschadigd. `{kopie}` is teruggezet; het beschadigde bestand staat nog in `{map}`. Gegevens van na die kopie kunnen ontbreken."
+    },
+    "hersteld_leeg": {
+      "title": "Database beschadigd",
+      "description": "De database was beschadigd en er was geen goede kopie. Energiepilot is opnieuw begonnen; het beschadigde bestand staat nog in `{map}`. Een back-up van Home Assistant kan de oude gegevens bevatten."
+    }
+  }
+}

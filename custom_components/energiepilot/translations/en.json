@@ -1,0 +1,148 @@
+{
+  "config": {
+    "step": {
+      "net": {
+        "title": "Grid",
+        "description": "Filled in from your Energy dashboard, if you have one.",
+        "data": {
+          "net_in": "Consumption",
+          "net_uit": "Return to grid",
+          "max_net": "Maximum power"
+        },
+        "data_description": {
+          "net_in": "One sensor, or two if your meter counts normal and low tariff separately.",
+          "max_net": "It can never run higher than this. A larger jump of the meter is not counted."
+        }
+      },
+      "zon": {
+        "title": "Solar",
+        "description": "Leave this empty if you have no solar panels.",
+        "data": {
+          "zon": "Total production",
+          "zon_vermogen": "Current power",
+          "max_zon": "Maximum power"
+        },
+        "data_description": {
+          "zon_vermogen": "Only used to notice that the meter has stalled. Never counted in production or costs.",
+          "max_zon": "The power of your inverter or panels. A larger jump of the meter is not counted."
+        }
+      },
+      "batterij": {
+        "title": "Battery",
+        "description": "Leave this empty if you have no battery.",
+        "data": {
+          "laden": "Charged",
+          "ontladen": "Discharged",
+          "max_batterij": "Maximum power"
+        },
+        "data_description": {
+          "max_batterij": "It can never run higher than this. A larger jump of the meter is not counted."
+        }
+      },
+      "prijzen": {
+        "title": "Dynamic prices",
+        "description": "Only needed for a dynamic contract.",
+        "data": {
+          "prijs": "Bare market price"
+        },
+        "data_description": {
+          "prijs": "The Nord Pool sensor, without surcharges and taxes."
+        }
+      }
+    },
+    "error": {
+      "bestaat_niet": "This sensor does not exist.",
+      "geen_energie": "Choose a sensor in Wh, kWh or MWh.",
+      "geen_totaal": "This is not a running total. Choose the sensor that keeps increasing.",
+      "geen_vermogen": "Choose a sensor in W or kW.",
+      "geen_prijzen": "This sensor has no price list for today (raw_today).",
+      "prijs_eenheid": "Choose a sensor with the price per kWh in euro.",
+      "prijs_niet_kaal": "This sensor includes additional costs. Choose the bare market price; surcharges and taxes belong to the tariff.",
+      "dubbel": "The same sensor is selected twice."
+    },
+    "abort": {
+      "reconfigure_successful": "The settings have been saved.",
+      "single_instance_allowed": "Energiepilot is already set up."
+    }
+  },
+  "config_subentries": {
+    "apparaat": {
+      "entry_type": "Device",
+      "initiate_flow": {
+        "user": "Add device",
+        "reconfigure": "Change device"
+      },
+      "step": {
+        "user": {
+          "title": "Add device",
+          "data": {
+            "naam": "Name",
+            "entiteit": "Total consumption",
+            "max_apparaat": "Maximum power"
+          },
+          "data_description": {
+            "max_apparaat": "It can never run higher than this. A larger jump of the meter is not counted."
+          }
+        },
+        "reconfigure": {
+          "title": "Change device",
+          "data": {
+            "naam": "Name",
+            "entiteit": "Total consumption",
+            "max_apparaat": "Maximum power"
+          },
+          "data_description": {
+            "max_apparaat": "It can never run higher than this. A larger jump of the meter is not counted."
+          }
+        }
+      },
+      "error": {
+        "bestaat_niet": "This sensor does not exist.",
+        "geen_energie": "Choose a sensor in Wh, kWh or MWh.",
+        "geen_totaal": "This is not a running total. Choose the sensor that keeps increasing.",
+        "al_gebruikt": "This sensor is already in use.",
+        "naam_bezet": "Choose a name that is not used yet."
+      },
+      "abort": {
+        "reconfigure_successful": "The device has been changed."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "laatst_opgeslagen": {
+        "name": "Last saved"
+      },
+      "afwijkingen": {
+        "name": "Anomalies"
+      }
+    }
+  },
+  "exceptions": {
+    "te_nieuw": {
+      "message": "The data comes from a newer version of Energiepilot. Update the integration."
+    }
+  },
+  "issues": {
+    "geen_waarde": {
+      "title": "{naam} has no value",
+      "description": "`{sensor}` has not given a meter reading for more than six hours. When the sensor returns, the missed consumption is added and this message disappears."
+    },
+    "zon_stil": {
+      "title": "The solar meter has stalled",
+      "description": "There is solar production, but `{sensor}` is not increasing. When the meter runs again, the missed production is added and this message disappears."
+    },
+    "schrijffout": {
+      "title": "Saving fails",
+      "description": "Energiepilot cannot write to disk. Check the free space. Measurements stay in memory until it works again."
+    },
+    "hersteld": {
+      "title": "Database restored",
+      "description": "The database was damaged. `{kopie}` has been restored; the damaged file is still in `{map}`. Data from after that copy may be missing."
+    },
+    "hersteld_leeg": {
+      "title": "Database damaged",
+      "description": "The database was damaged and there was no good copy. Energiepilot has started again; the damaged file is still in `{map}`. A Home Assistant backup may contain the old data."
+    }
+  }
+}

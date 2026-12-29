@@ -1,0 +1,63 @@
+# Energiepilot
+
+Home Assistant-integratie die het verbruik van net, zon, batterij en losse
+apparaten per kwartier meet en blijvend bewaart.
+
+[Installeren](#installeren) · [Werking](#werking) · [Gegevens](#gegevens) · [Licentie](#licentie)
+
+Deze versie meet en bewaart. Een dashboard met grafieken, prijzen en kosten
+volgt in een latere versie en toont dan ook wat nu al wordt opgeslagen.
+
+## Installeren
+
+### Wat je nodig hebt
+
+- Home Assistant 2026.10 of nieuwer
+- de Marketplace (voorheen HACS)
+- een P1-meter met een totaalteller voor verbruik
+
+### Stappen
+
+1. Voeg in de Marketplace `https://github.com/chrisv99/energiepilot` toe als eigen repository (type *Integratie*), download **Energiepilot** en herstart Home Assistant.
+2. Voeg bij *Apparaten en diensten* de integratie **Energiepilot** toe. Sensoren uit je Energie-dashboard zijn al ingevuld.
+3. Voeg losse apparaten toe met **Apparaat toevoegen**.
+
+### Bronnen
+
+| Bron | Eenheid | Verplicht |
+|---|---|---|
+| Verbruik van het net, een of meer sensoren | Wh, kWh of MWh | ja |
+| Teruglevering | Wh, kWh of MWh | nee |
+| Totale opwek van de zonnepanelen | Wh, kWh of MWh | nee |
+| Huidig vermogen van de zonnepanelen | W of kW | nee, alleen voor de melding dat de teller stilstaat |
+| Batterij geladen en ontladen | Wh, kWh of MWh | nee |
+| Kale beursprijs (Nord Pool, `raw_today`) | per kWh | nee, alleen bij een dynamisch contract |
+| Losse apparaten | Wh, kWh of MWh | nee |
+
+Gebruik voor energie altijd een totaalteller, geen teller die elke dag opnieuw
+begint.
+
+## Werking
+
+- Elke minuut worden de meterstanden gelezen en de toename bij het lopende kwartier opgeteld.
+- Bij de eerste start worden de 5-minutenwaarden overgenomen die Home Assistant nog heeft, meestal ongeveer tien dagen.
+- Na een herstart of storing wordt het gemiste verbruik over de gemiste kwartieren verdeeld en als geschat bewaard. Het totaal blijft gelijk aan de meterstand.
+- Een onmogelijke sprong of daling telt pas mee als hij een kwartier aanhoudt. Een teller die overloopt, stilstaat of opnieuw begint wordt herkend.
+- Per meter is een maximaal vermogen in te stellen. Meer dan dat kan er nooit bij komen.
+- Staat de zonneteller stil, geeft een sensor lang geen waarde of lukt opslaan niet, dan komt er een melding onder *Reparaties*.
+
+| Sensor | Toont |
+|---|---|
+| Laatst opgeslagen | Wanneer er voor het laatst is opgeslagen |
+| Afwijkingen | Hoeveel vreemde waarden zijn opgevangen, met de laatste tien als attribuut |
+
+## Gegevens
+
+- Alles staat in `/config/energiepilot/energiepilot.db` (SQLite) en gaat mee in de back-up van Home Assistant.
+- Elke week komt er een gecontroleerde kopie in dezelfde map; de laatste vier blijven staan. Is de database beschadigd, dan wordt de nieuwste goede kopie teruggezet.
+- De integratie verwijderen verwijdert de gegevens niet.
+- Er gaat niets naar buiten.
+
+## Licentie
+
+Deze integratie is gratis voor persoonlijk, niet-commercieel gebruik. Zie [LICENSE](LICENSE).

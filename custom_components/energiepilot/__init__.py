@@ -1,0 +1,162 @@
+"""Energiepilot: verbruik per kwartier meten en blijvend bewaren."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sqlite3
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE, Platform
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.start import async_at_started
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    APPARAAT,
+    DOMAIN,
+    LADEN,
+    MAX_APPARAAT,
+    MAX_VAN_ROL,
+    NAAM_VAN_ROL,
+    NET_IN,
+    NET_UIT,
+    ONTLADEN,
+    PRIJS,
+    STANDAARD_MAX,
+    ZON,
+    ZON_VERMOGEN,
+)
+from .meetdienst import Meetdienst, Meter
+from .opslag import Database, TeNieuw
+
+PLATFORMS = [Platform.SENSOR]
+
+type EnergiepilotEntry = ConfigEntry[Meetdienst]
+
+
+def _meters(entry: ConfigEntry) -> list[Meter]:
+    d = entry.data
+    meters = [
+        Meter(
+            rol,
+            eid,
+            NAAM_VAN_ROL[rol],
+            d.get(MAX_VAN_ROL[rol], STANDAARD_MAX[MAX_VAN_ROL[rol]]),
+            d.get(ZON_VERMOGEN) if rol == ZON else None,
+        )
+        for rol in (NET_IN, NET_UIT, ZON, LADEN, ONTLADEN)
+        for eid in d.get(rol, [])
+    ]
+    meters += [
+        Meter(
+            APPARAAT,
+            s.data["entiteit"],
+            s.title,
+            s.data.get(MAX_APPARAAT, STANDAARD_MAX[MAX_APPARAAT]),
+        )
+        for s in entry.subentries.values()
+    ]
+    return meters
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bool:
+    db = Database(Path(hass.config.path(DOMAIN)))
+    dienst = Meetdienst(hass, db, _meters(entry), entry.data.get(PRIJS))
+    try:
+        await hass.async_add_executor_job(db.open)
+        await dienst.async_laad()
+    except TeNieuw as fout:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="te_nieuw"
+        ) from fout
+    except (sqlite3.Error, OSError) as fout:
+        await hass.async_add_executor_job(db.sluit)
+        raise ConfigEntryNotReady(f"Database niet te openen: {fout}") from fout
+    if db.hersteld:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "hersteld",
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="hersteld_leeg" if db.hersteld == "leeg" else "hersteld",
+            translation_placeholders={"kopie": db.hersteld, "map": str(db.map)},
+        )
+    entry.runtime_data = dienst
+
+    async def begin(_hass: HomeAssistant) -> None:
+        await dienst.async_neem_over()
+        if not dienst.actief:  # ondertussen al gestopt
+            return
+        dienst.meet(dt_util.utcnow().timestamp())
+        await dienst.async_schrijf()
+        entry.async_on_unload(
+            async_track_time_change(hass, dienst.async_minuut, second=0)
+        )
+        entry.async_on_unload(
+            async_track_time_change(
+                hass, dienst.async_onderhoud, hour=3, minute=17, second=30
+            )
+        )
+
+    entry.async_on_unload(async_at_started(hass, begin))
+
+    async def afsluiten(_event: Event) -> None:
+        dienst.meet(dt_util.utcnow().timestamp())
+        await dienst.async_stop()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_FINAL_WRITE, afsluiten)
+    )
+    entry.async_on_unload(entry.add_update_listener(_herlaad))
+    _volg_hernoemen(hass, entry, db)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bool:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    await entry.runtime_data.async_stop()
+    await hass.async_add_executor_job(entry.runtime_data.db.sluit)
+    return True
+
+
+async def _herlaad(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+@callback
+def _volg_hernoemen(hass: HomeAssistant, entry: ConfigEntry, db: Database) -> None:
+    """Krijgt een sensor een andere naam, dan loopt zijn reeks gewoon door."""
+
+    async def gewijzigd(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        oud = event.data.get("old_entity_id")
+        nieuw = event.data["entity_id"]
+        if event.data["action"] != "update" or not oud:
+            return
+
+        def om(x):
+            if isinstance(x, list):
+                return [om(y) for y in x]
+            return nieuw if x == oud else x
+
+        data = {k: om(v) for k, v in entry.data.items()}
+        subs = [s for s in entry.subentries.values() if s.data["entiteit"] == oud]
+        if data == dict(entry.data) and not subs:
+            return
+        await hass.async_add_executor_job(db.hernoem_bron, oud, nieuw)
+        for s in subs:
+            hass.config_entries.async_update_subentry(
+                entry, s, data={**s.data, "entiteit": nieuw}
+            )
+        hass.config_entries.async_update_entry(entry, data=data)
+
+    entry.async_on_unload(
+        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, gewijzigd)
+    )

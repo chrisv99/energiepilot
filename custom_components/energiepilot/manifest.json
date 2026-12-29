@@ -1,0 +1,15 @@
+{
+  "domain": "energiepilot",
+  "name": "Energiepilot",
+  "after_dependencies": ["backup", "energy"],
+  "codeowners": ["@chrisv99"],
+  "config_flow": true,
+  "dependencies": ["recorder"],
+  "documentation": "https://github.com/chrisv99/energiepilot",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/chrisv99/energiepilot/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
