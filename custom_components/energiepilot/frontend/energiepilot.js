@@ -658,19 +658,37 @@ class EnergiepilotCard extends HTMLElement {
     const extra = (geld.length && data.dag_vast) || { vast: 0, vermindering: 0 };
     const totaal = som_van(geld, "totaal") + extra.vast - extra.vermindering;
     const bespaard = som_van(geld, "bespaard");
+    const teken = (icoon, kleur) => `<span class="teken" style="--k:${kleur || "var(--primary-text-color)"}"><ha-icon icon="${icoon}"></ha-icon></span>`;
     const tegels = [
-      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten"],
-      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij", bespaard > 0.0049 ? KLEUR.opbrengst : bespaard < -0.0049 ? KLEUR.verlies : ""],
-      warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`],
-      data.meters.length && ["Verbruik", kwh(som.verbruik || 0), `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`, TEGEL.verbruik],
-      rollen.has("net_in") && ["Van het net", kwh(som.net_in || 0), "ingekocht", TEGEL.net_in],
-      rollen.has("net_uit") && ["Teruglevering", kwh(som.net_uit || 0), "naar het net", TEGEL.net_uit],
-      rollen.has("zon") && ["Zonopwek", kwh(som.zon || 0), `${deel(som.eigen_zon || 0, som.zon)}% zelf gebruikt`, TEGEL.zon],
-      rollen.has("laden") && ["Batterij in", kwh(som.laden || 0), "geladen", TEGEL.laden],
-      rollen.has("ontladen") && ["Batterij uit", kwh(som.ontladen || 0), "ontladen", TEGEL.ontladen],
+      geld.length && ["mdi:cash", "Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten"],
+      geld.length && batterij && ["mdi:piggy-bank-outline", "Bespaard door batterij", euro(bespaard), "t.o.v. geen batterij", bespaard > 0.0049 ? KLEUR.opbrengst : bespaard < -0.0049 ? KLEUR.verlies : ""],
+      warm.length && ["mdi:radiator", "Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`],
     ].filter(Boolean)
-      .map(([naam, waarde, onder, kleur]) => `<article><div class="klein">${naam}</div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div><small>${onder}</small></article>`)
+      .map(([icoon, naam, waarde, onder, kleur]) => `<article>${teken(icoon, kleur)}<div><div class="klein">${naam}</div><small>${onder}</small></div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div></article>`)
       .join("");
+    // Wat er binnenkomt is samen evenveel als waar het heen gaat; de balkjes
+    // van beide kanten hebben daarom dezelfde schaal.
+    const post = (rol, icoon, naam, uitleg = "") => rollen.has(rol) && [icoon, naam, som[rol] || 0, uitleg, TEGEL[rol]];
+    const kanten = [
+      ["Komt binnen", [
+        post("net_in", "mdi:transmission-tower", "Van het net"),
+        post("zon", "mdi:solar-power-variant", "Zonopwek", som.zon > 0 ? `${deel(som.eigen_zon || 0, som.zon)}% zelf gebruikt` : ""),
+        post("ontladen", "mdi:battery-minus", "Batterij uit"),
+      ]],
+      ["Gaat naar", [
+        ["mdi:home-lightning-bolt", "Verbruik", som.verbruik || 0, `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`, TEGEL.verbruik],
+        post("net_uit", "mdi:transmission-tower-export", "Teruglevering"),
+        post("laden", "mdi:battery-plus", "Batterij in"),
+      ]],
+    ].map(([naam, posten]) => [naam, posten.filter(Boolean)]);
+    const samen = kanten.map(([, posten]) => posten.reduce((t, x) => t + x[2], 0));
+    const schaal = Math.max(...samen);
+    const balans = !data.meters.length ? "" : `<div class="balans">${kanten.map(([naam, posten], i) => `<article>
+      <div class="kop"><b>${naam}</b><span class="klein">${kwh(samen[i])}</span></div>
+      ${posten.map(([icoon, tekst, v, uitleg, kleur]) => `<div class="post">${teken(icoon, kleur)}<div>
+        <div class="regel"><span>${tekst}${uitleg ? ` <small>${uitleg}</small>` : ""}</span><b>${kwh(v)}</b></div>
+        <div class="meter"><i style="width:${schaal > 0 ? Math.max(0, v / schaal) * 100 : 0}%;background:${kleur}"></i></div></div></div>`).join("")}
+    </article>`).join("")}</div>`;
 
     const fijn = !dag ? "" : `<div class="groep">
       ${[["kwartier", "Kwartier"], ["uur", "Uur"], ["dagdeel", "Dagdeel"]]
@@ -684,7 +702,7 @@ class EnergiepilotCard extends HTMLElement {
     const figuur = (kop, extra, grafiek, legenda = "") => `<figure><div class="kop"><figcaption>${kop}</figcaption>${extra}</div>${grafiek}
       ${legenda ? `<div class="legenda">${legenda}</div>` : ""}</figure>`;
     const vak = (naam, kleur) => `<span><i style="background:${kleur}"></i>${naam}</span>`;
-    let uit = `<section>${tegels}</section>`;
+    let uit = `${tegels ? `<section class="geld">${tegels}</section>` : ""}${balans}`;
     if (zonder > 0.05) uit += `<p class="klein">Voor ${kwh(zonder)} is geen tarief of beursprijs bekend; dat zit niet in de bedragen.</p>`;
     else if (!geld.length && data.meters.length) uit += `<p class="klein">Voeg bij <b>Tarieven</b> een periode toe om ook prijzen en kosten te zien.</p>`;
 
@@ -1058,6 +1076,27 @@ const STIJL = `
   section { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   article { background: rgba(127,127,127,.12); border-radius: 12px; padding: 12px 14px; }
   article small { opacity: .7; }
+  .geld { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .geld article { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; }
+  .geld .groot { grid-column: 1 / -1; font-size: 1.9em; line-height: 1.15; margin: 0; }
+  .teken { width: 36px; height: 36px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+    color: var(--k); background: color-mix(in srgb, var(--k) 17%, transparent); }
+  .teken ha-icon { --mdc-icon-size: 20px; }
+  .balans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .geld + .balans { margin-top: 10px; }
+  .balans article { min-width: 0; }
+  .balans b { font-weight: 500; white-space: nowrap; }
+  .post { display: flex; gap: 12px; align-items: center; margin-top: 10px; }
+  .post > div { flex: 1; min-width: 0; }
+  .regel { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .regel small { margin-left: 4px; }
+  .meter { height: 6px; border-radius: 3px; background: rgba(127,127,127,.25); margin-top: 5px; overflow: hidden; }
+  .meter i { display: block; height: 100%; border-radius: 3px; }
+  :host([smal]) .balans { grid-template-columns: 1fr; }
+  :host([smal]) .regel small { display: block; margin: 0; }
+  :host([smal]) .geld { grid-template-columns: 1fr; }
+  :host([smal]) .geld article { grid-template-columns: auto 1fr auto; }
+  :host([smal]) .geld .groot { grid-column: auto; font-size: 1.5em; }
   .klein { font-size: .85em; opacity: .8; }
   .groot { font-size: 1.6em; font-weight: 500; margin: 2px 0; white-space: nowrap; }
   figure, details { margin: 10px 0 0; border: 1px solid rgba(127,127,127,.25); border-radius: 12px; padding: 10px 12px; }

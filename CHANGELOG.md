@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0 (30 december 2026)
+
+- Nieuwe tegels: kosten en besparing groot bovenaan, daaronder een energiebalans die laat zien waar de stroom vandaan komt en waar die heen gaat
+
 ## 0.10.4 (30 december 2026)
 
 - Invoervelden en keuzelijsten zijn even doorzichtig als de knoppen en hebben dezelfde vorm
