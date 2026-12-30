@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timedelta, tzinfo
 from functools import partial
 from typing import Any
 
-from .kern import afrekening, klimaat, kosten, tapwater
+from .kern import afrekening, klimaat, kosten, tapwater, zon
 from .kern.reeks import grenzen, reeks, sleutel
 from .opslag import Database
 
@@ -66,6 +66,7 @@ def _stroom(
             (r for r in alles if g[0] <= r["start"] < g[-1]), bekend
         )
     blokken = _blokken(alles)
+    alles += zon.accurijen(_tussen(blokken, g[0], g[-1]))
 
     def saldo(jaar: tuple[date, date]):
         begin, eind = _ts(jaar[0], tz), _ts(jaar[1], tz)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.1 (30 december 2026)
+
+- Zonopwek: van de zelf gebruikte zon staat er nu bij hoeveel direct is gebruikt en hoeveel via de accu
+
 ## 0.12.0 (30 december 2026)
 
 - Airco splitsen in verwarmen, koelen en stand-by: kies bij het apparaat de binnenunits die op de meter zitten (optioneel)

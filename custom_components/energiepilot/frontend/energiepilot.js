@@ -726,10 +726,14 @@ class EnergiepilotCard extends HTMLElement {
     // Wat er binnenkomt is samen evenveel als waar het heen gaat; de balkjes
     // van beide kanten hebben daarom dezelfde schaal.
     const post = (rol, icoon, naam, uitleg = "") => rollen.has(rol) && [icoon, naam, som[rol] || 0, uitleg, TEGEL[rol]];
+    // Direct en via de accu zijn samen altijd het deel dat zelf gebruikt is.
+    const zelf = deel(som.eigen_zon || 0, som.zon), viaAccu = Math.min(zelf, deel(som.zon_accu || 0, som.zon));
+    const zonPost = post("zon", "mdi:solar-power-variant", "Zonopwek", som.zon > 0 ? `${zelf}% zelf gebruikt` : "");
+    if (zonPost && som.zon > 0 && rollen.has("laden")) zonPost.push([], `${zelf - viaAccu}% direct · ${viaAccu}% via de accu`);
     const kanten = [
       ["Komt binnen", [
         post("net_in", "mdi:transmission-tower", "Van het net"),
-        post("zon", "mdi:solar-power-variant", "Zonopwek", som.zon > 0 ? `${deel(som.eigen_zon || 0, som.zon)}% zelf gebruikt` : ""),
+        zonPost,
         post("ontladen", "mdi:battery-minus", "Batterij uit"),
       ]],
       ["Gaat naar", [
@@ -743,9 +747,9 @@ class EnergiepilotCard extends HTMLElement {
     const schaal = Math.max(...samen);
     const balans = !data.meters.length ? "" : `<div class="balans">${kanten.map(([naam, rij], i) => `<article>
       <div class="kop"><b>${naam}</b><span class="klein">${kwh(samen[i])}</span></div>
-      ${rij.map(([icoon, tekst, v, uitleg, kleur, delen = []]) => `<div class="post">${teken(icoon, kleur)}<div>
+      ${rij.map(([icoon, tekst, v, uitleg, kleur, delen = [], voet = ""]) => `<div class="post">${teken(icoon, kleur)}<div>
         <div class="regel"><span>${tekst}${uitleg ? ` <small>${uitleg}</small>` : ""}</span><b>${kwh(v)}</b></div>
-        <div class="meter"><i style="width:${schaal > 0 ? Math.max(0, v / schaal) * 100 : 0}%;background:${kleur}"></i></div>
+        <div class="meter"><i style="width:${schaal > 0 ? Math.max(0, v / schaal) * 100 : 0}%;background:${kleur}"></i></div>${voet ? `<small>${voet}</small>` : ""}
         ${delen.map(([naam, stukken]) => `<div class="waarvan"><div class="regel"><small>waarvan ${veilig(naam)}</small><small>${kwh(som_van(stukken, "som"))}</small></div>
           <div class="meter">${stukken.map((p) => `<i style="width:${schaal > 0 ? (100 * p.som) / schaal : 0}%;background:${p.kleur}" title="${veilig(p.kort)} ${kwh(p.som)}"></i>`).join("")}</div></div>`).join("")}</div></div>`).join("")}
     </article>`).join("")}</div>`;
