@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 (30 december 2026)
+
+- Tegel **Bespaard door batterij**: groen als de batterij geld bespaart, rood als hij geld kost
+- Maand kiezen in een rooster met twaalf maanden per jaar, in plaats van een lange lijst
+- Knoppen iets donkerder, passend bij een licht of donker thema
+
 ## 0.6.0 (30 december 2026)
 
 - Krijgt de teller van een apparaat achteraf historie in Home Assistant, dan neemt Energiepilot die vanzelf over

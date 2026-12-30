@@ -110,8 +110,16 @@ class EnergiepilotCard extends HTMLElement {
 
   set hass(hass) {
     const eerste = !this._hass;
+    const thema = this._hass?.themes !== hass.themes;
     this._hass = hass;
     if (eerste) this._laad();
+    else if (thema) this._kleur();
+  }
+
+  // Lichte tekst betekent een donkere achtergrond, welk thema het ook is.
+  _kleur() {
+    const [r, g, b] = (getComputedStyle(this).color.match(/[\d.]+/g) || [0, 0, 0]).map(Number);
+    this.toggleAttribute("donker", r * 0.3 + g * 0.6 + b * 0.1 > 140);
   }
 
   connectedCallback() {
@@ -124,6 +132,10 @@ class EnergiepilotCard extends HTMLElement {
     // Ergens anders tikken of scrollen sluit een popup.
     this._sluit = (e) => {
       const pad = e.composedPath?.() || [];
+      if (this._kiesjaar && !pad.some((el) => el.classList?.contains("titel"))) {
+        this._kiesjaar = null;
+        this.shadowRoot?.querySelector(".maanden")?.remove();
+      }
       if (pad.some((el) => el.classList?.contains("grafiek") && el.querySelector(".popup:not([hidden])"))) return;
       this.shadowRoot?.querySelectorAll(".popup").forEach((p) => (p.hidden = true));
     };
@@ -203,16 +215,22 @@ class EnergiepilotCard extends HTMLElement {
     let veld;
     if (this._zicht === "dag")
       veld = `<input type="date" data-kies aria-label="Kies een dag" value="${iso(this._datum)}" min="${eerste}" max="${laatste}">`;
-    else {
-      const nu = this._datum, van = begin || nu, opties = [];
-      const jaar = this._zicht === "jaar";
-      for (let d = new Date(vandaag.getFullYear(), jaar ? 0 : vandaag.getMonth(), 1); d >= new Date(van.getFullYear(), jaar ? 0 : van.getMonth(), 1);
-        d = jaar ? new Date(d.getFullYear() - 1, 0, 1) : new Date(d.getFullYear(), d.getMonth() - 1, 1))
-        opties.push(d);
-      const zelfde = (d) => d.getFullYear() === nu.getFullYear() && (jaar || d.getMonth() === nu.getMonth());
-      veld = `<select data-kies aria-label="Kies een ${this._zicht}">${opties.map((d) => `<option value="${iso(d)}" ${zelfde(d) ? "selected" : ""}>${titel(this._zicht, d)}</option>`).join("")}</select>`;
+    else if (this._zicht === "maand") {
+      veld = this._knop("kiesmaand", "", false, false, "Kies een maand") + (this._kiesjaar ? this._maanden(begin || this._datum, vandaag) : "");
+    } else {
+      const nu = this._datum.getFullYear(), opties = [];
+      for (let j = vandaag.getFullYear(); j >= (begin || this._datum).getFullYear(); j--) opties.push(j);
+      veld = `<select data-kies aria-label="Kies een jaar">${opties.map((j) => `<option value="${j}-01-01" ${j === nu ? "selected" : ""}>${j}</option>`).join("")}</select>`;
     }
     return `<span class="titel">${tekst}<ha-icon icon="mdi:menu-down"></ha-icon>${veld}</span>`;
+  }
+
+  // Niet elke browser heeft een eigen maandkiezer, vandaar deze.
+  _maanden(begin, vandaag) {
+    const j = this._kiesjaar;
+    const nr = (d) => d.getFullYear() * 12 + d.getMonth();
+    return `<div class="maanden"><div class="groep">${this._knop("kiesjaar:-1", "‹", false, j <= begin.getFullYear(), "Vorig jaar")}<b>${j}</b>${this._knop("kiesjaar:1", "›", false, j >= vandaag.getFullYear(), "Volgend jaar")}</div>
+      <div class="rooster">${MAANDEN.map((naam, m) => this._knop(`kies:${iso(new Date(j, m, 1))}`, naam.slice(0, 3).replace("maa", "mrt"), j * 12 + m === nr(this._datum), j * 12 + m < nr(begin) || j * 12 + m > nr(vandaag), `${naam} ${j}`)).join("")}</div></div>`;
   }
 
   _teken() {
@@ -247,6 +265,7 @@ class EnergiepilotCard extends HTMLElement {
     // Uitgeklapte onderdelen blijven open na opnieuw tekenen.
     const open = [...this.shadowRoot.querySelectorAll("details[open]")].map((d) => d.dataset.d);
     this.toggleAttribute("smal", this.clientWidth < 560);
+    this._kleur();
     this.shadowRoot.innerHTML = `<style>${STIJL}</style>${tabs}${balk}<ha-card class="vlak">${inhoud}</ha-card>`;
     open.forEach((d) => this.shadowRoot.querySelector(`details[data-d="${d}"]`)?.setAttribute("open", ""));
     this.shadowRoot.querySelectorAll("button[data-a]").forEach((b) => {
@@ -284,6 +303,19 @@ class EnergiepilotCard extends HTMLElement {
 
   _doe(actie) {
     const [wat, wie] = actie.split(":");
+    if (actie === "kiesmaand") {
+      this._kiesjaar = this._kiesjaar ? null : this._datum.getFullYear();
+      return this._teken();
+    }
+    if (wat === "kiesjaar") {
+      this._kiesjaar += Number(wie);
+      return this._teken();
+    }
+    this._kiesjaar = null;
+    if (wat === "kies") {
+      this._datum = new Date(`${wie}T00:00`);
+      return this._laad();
+    }
     if (actie === "vorige") return this._schuif(-1);
     if (actie === "volgende") return this._schuif(1);
     if (actie === "zoom") return this._zoom(this._kies);
@@ -483,7 +515,7 @@ class EnergiepilotCard extends HTMLElement {
     const bespaard = som_van(geld, "bespaard");
     const tegels = [
       geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten"],
-      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij"],
+      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij", bespaard > 0.0049 ? KLEUR.opbrengst : bespaard < -0.0049 ? KLEUR.verlies : ""],
       warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`],
       data.meters.length && ["Verbruik", kwh(som.verbruik || 0), `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`, TEGEL.verbruik],
       rollen.has("net_in") && ["Van het net", kwh(som.net_in || 0), "ingekocht", TEGEL.net_in],
@@ -767,7 +799,8 @@ class EnergiepilotCard extends HTMLElement {
 }
 
 const STIJL = `
-  :host { display: flex; flex-direction: column; gap: 8px; color: var(--primary-text-color); }
+  :host { display: flex; flex-direction: column; gap: 8px; color: var(--primary-text-color); --knop: rgba(0,0,0,.07); --knop-aan: rgba(0,0,0,.13); }
+  :host([donker]) { --knop: rgba(0,0,0,.2); --knop-aan: rgba(0,0,0,.32); }
   ha-card.vlak { padding: 16px; }
   nav { display: flex; gap: 4px; }
   form { margin-top: 10px; border: 1px solid var(--primary-color); border-radius: 12px; padding: 10px 12px; }
@@ -795,16 +828,21 @@ const STIJL = `
   .groep { display: flex; gap: 4px; align-items: center; }
   .titel { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 36px;
     min-width: 200px; padding: 0 6px 0 14px; font-size: 16px; font-weight: 500; white-space: nowrap;
-    background: rgba(127,127,127,.06); border: 1px solid rgba(127,127,127,.25); border-radius: 18px; }
+    background: var(--knop); border: 1px solid rgba(127,127,127,.25); border-radius: 18px; }
   :host([smal]) .balk .groep { width: 100%; }
   :host([smal]) .balk .titel { flex: 1; min-width: 0; }
   :host([smal]) .balk .groep + .groep button, :host([smal]) nav button { flex: 1; padding: 0 6px; }
-  .titel:hover, button:not(.aan):not(:disabled):hover { background: rgba(127,127,127,.16); }
+  .titel:hover, button:not(.aan):not(:disabled):hover { background: var(--knop-aan); }
   .titel:focus-within { border-color: var(--primary-color); }
   .titel ha-icon { --mdc-icon-size: 20px; opacity: .7; }
-  .titel input, .titel select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; opacity: 0; cursor: pointer; }
+  .maanden { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 5; width: 250px; box-sizing: border-box; padding: 10px;
+    font-size: 14px; background: var(--card-background-color, #fff); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    border: 1px solid var(--divider-color, #ddd); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+  .maanden .groep { justify-content: space-between; margin-bottom: 8px; }
+  .rooster { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .titel > button, .titel input, .titel select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; opacity: 0; cursor: pointer; }
   button { font: inherit; line-height: 1; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 36px;
-    color: var(--primary-text-color); background: rgba(127,127,127,.06);
+    color: var(--primary-text-color); background: var(--knop);
     border: 1px solid rgba(127,127,127,.25); border-radius: 18px; padding: 0 14px; min-width: 36px; cursor: pointer; }
   button.aan { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   button:disabled { opacity: .4; cursor: default; }
