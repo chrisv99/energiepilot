@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.4 (30 december 2026)
+
+- Invoervelden en keuzelijsten zijn even doorzichtig als de knoppen en hebben dezelfde vorm
+
 ## 0.10.3 (30 december 2026)
 
 - Na een herstart en na een tariefwijziging worden de jaren op de achtergrond alvast berekend, zodat Jaar en Jaren meteen openen

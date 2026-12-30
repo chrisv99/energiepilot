@@ -989,16 +989,26 @@ class EnergiepilotCard extends HTMLElement {
 }
 
 const STIJL = `
-  :host { display: flex; flex-direction: column; gap: 8px; color: var(--primary-text-color); --knop: rgba(0,0,0,.07); --knop-aan: rgba(0,0,0,.13); }
-  :host([donker]) { --knop: rgba(0,0,0,.2); --knop-aan: rgba(0,0,0,.32); }
+  :host { display: flex; flex-direction: column; gap: 8px; color: var(--primary-text-color); --knop: rgba(0,0,0,.07); --knop-aan: rgba(0,0,0,.13); color-scheme: light; }
+  :host([donker]) { --knop: rgba(0,0,0,.2); --knop-aan: rgba(0,0,0,.32); color-scheme: dark; }
   ha-card.vlak { padding: 16px; }
   nav { display: flex; gap: 4px; }
   form { margin-top: 10px; border: 1px solid var(--primary-color); border-radius: 12px; padding: 10px 12px; }
-  .velden { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 8px 0; }
+  .velden { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 8px 0; align-items: end; }
   label { display: flex; flex-direction: column; gap: 4px; font-size: .85em; }
-  label.vink { flex-direction: row; align-items: center; }
-  input, select { font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--card-background-color, #fff);
-    border: 1px solid var(--divider-color, #ddd); border-radius: 8px; padding: 7px 8px; min-width: 0; }
+  label.vink { flex-direction: row; align-items: center; min-height: 36px; }
+  /* Velden zijn even doorzichtig als de knoppen; de lijst zelf moet dekken. */
+  input, select { font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--knop); box-sizing: border-box; height: 36px;
+    border: 1px solid rgba(127,127,127,.25); border-radius: 18px; padding: 0 14px; min-width: 0; }
+  input:hover, select:hover { background-color: var(--knop-aan); }
+  input:focus, select:focus { outline: none; border-color: var(--primary-color); }
+  input[type="checkbox"] { height: 18px; width: 18px; margin: 0 4px 0 0; padding: 0; accent-color: var(--primary-color); }
+  input[type="checkbox"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  select { appearance: none; -webkit-appearance: none; padding-right: 34px; text-overflow: ellipsis; cursor: pointer;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+    background-size: 5px 5px; background-position: right 18px center, right 13px center; background-repeat: no-repeat; }
+  option { color: #212121; background: #fff; }
+  :host([donker]) option { color: #fff; background: #2b2b2b; }
   .blokken { grid-column: 1 / -1; }
   fieldset { margin: 10px 0; border: 1px solid var(--divider-color, #ddd); border-radius: 12px; padding: 4px 12px 10px; min-width: 0; }
   fieldset .velden { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); align-items: end; margin: 4px 0 8px; }
