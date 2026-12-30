@@ -5,8 +5,9 @@ import sqlite3
 
 import pytest
 
-from custom_components.energiepilot.kern.controle import Meterstaat
-from custom_components.energiepilot.kern.meten import Blok
+from custom_components.energiepilot.kern.controle import Meterstaat, verwerk
+from custom_components.energiepilot.kern.historie import herzien
+from custom_components.energiepilot.kern.meten import KWARTIER_S, Blok, verdeel
 from custom_components.energiepilot.opslag import Database, Schrijf, TeNieuw
 
 NET = {"rol": "net_in", "bron": "sensor.a", "naam": "Net", "soort": "stroom"}
@@ -127,3 +128,39 @@ def test_van_versie_2(tmp_path) -> None:
     assert d.warmte() == ([], {})
     assert d.verbruik(0, 1800)[0]["hoeveelheid"] == 1.5
     d.sluit()
+
+
+@pytest.mark.parametrize("begin", [0, 3, 8, 12])
+def test_achteraf_verplaatst_verbruik_raakt_niet_kwijt(db, begin) -> None:
+    """Een droger wordt pas na afloop geteld en daarna op de juiste tijd gezet."""
+    m = db.zet_meters([{**NET, "rol": "apparaat"}])[("apparaat", "sensor.a")]
+    van, tot = 36_000 + begin * 60, 36_000 + begin * 60 + 4800
+
+    def echt(t):
+        return 5 + min(max(t - van, 0), 4800) / 4800 * 0.6
+
+    def tel(staat, reeks) -> None:
+        for ts, stand in reeks:
+            u = verwerk(staat, ts, stand, 10)
+            blokken = verdeel(u, KWARTIER_S)
+            standen = [(ts, stand)] if ts % 300 == 0 else []
+            r = Schrijf(m, staat, blokken, u.afwijkingen, standen)
+            db.schrijf([r], KWARTIER_S)
+
+    einde = 45_000
+    tel(
+        Meterstaat(),
+        [
+            (t, 5 + min(max(t - tot, 0) / 1200, 0.6))
+            for t in range(28_800, einde + 1, 60)
+        ],
+    )
+    nu = [(t, echt(t)) for t in range(28_800, einde + 1, 300)]
+    i = herzien(db.standen(m, 0), nu)
+    staat = db.knip(m, nu, i)
+    tel(staat, [r for r in nu if r[0] > staat.ts])
+    per_kwartier = {r["start"]: r["hoeveelheid"] for r in db.verbruik(0, 50_000)}
+    assert sum(per_kwartier.values()) == pytest.approx(0.6)
+    for q in range(36_000, 42_000, 900):
+        assert per_kwartier[q] == pytest.approx(echt(q + 900) - echt(q), abs=0.002)
+    assert herzien(db.standen(m, 0), nu) is None

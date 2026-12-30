@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2 (30 december 2026)
+
+- Opgelost: werd het verbruik van een apparaat achteraf op een andere tijd gezet, dan kon het begin van de beurt wegvallen
+
 ## 0.6.1 (30 december 2026)
 
 - Tegel **Bespaard door batterij**: groen als de batterij geld bespaart, rood als hij geld kost

@@ -30,6 +30,8 @@ _LOGGER = logging.getLogger(__name__)
 VERSIE = 3
 KOPIEEN = 4
 STAND_DAGEN = 60
+TERUG_S = 2 * UUR_S  # zo ver terug kan een verandering begonnen zijn
+GELIJK_KWH = 0.002
 
 WARMTE = """
 CREATE TABLE IF NOT EXISTS warmte_stand (datum TEXT PRIMARY KEY, stand REAL NOT NULL,
@@ -92,6 +94,23 @@ CREATE TABLE tarief (
     gegevens TEXT NOT NULL
 );
 """
+
+
+def _gelijk(ervoor: Reeks, eigen: dict[int, float]) -> tuple[float, float]:
+    """De laatste kwartiergrens waarop onze stand en die van nu gelijk zijn.
+
+    Een verandering valt pas op als het verschil groot genoeg is. Het begin
+    ervan ligt dus eerder; wat daar tussen zit, zou anders wegvallen.
+    """
+    verschil = [
+        (abs(eigen[int(ts)] - stand), (ts, stand))
+        for ts, stand in reversed(ervoor)
+        if int(ts) in eigen
+    ]
+    for d, r in verschil:
+        if d <= GELIJK_KWH:
+            return r
+    return min(verschil)[1] if verschil else ervoor[-1]
 
 
 class TeNieuw(Exception):
@@ -403,7 +422,13 @@ class Database:
             # De laatste kwartiergrens van voor de verandering.
             ervoor = [r for r in hele if r[0] < reeks[i][0]]
             if ervoor:
-                anker = ervoor[-1]
+                eigen = dict(
+                    db.execute(
+                        "SELECT ts, stand FROM stand WHERE meter = ? AND ts >= ?",
+                        (meter, int(ervoor[-1][0]) - TERUG_S),
+                    )
+                )
+                anker = _gelijk(ervoor, eigen)
             elif hele and eerste < reeks[0][0]:
                 anker = hele[0]
             else:
