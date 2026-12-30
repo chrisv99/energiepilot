@@ -357,41 +357,29 @@ class Saldo:
     """Wat een teruggeleverde kWh in een tarief waard is door het salderen."""
 
     eigen: float = 1.0  # deel dat wegvalt tegen de prijs van dat moment
-    elders: float = 0.0  # euro per kWh door wegstrepen tegen andere tarieven
     rest: float = 0.0  # deel dat de vergoeding krijgt
 
 
 def verdeel_saldo(
-    ingekocht: dict[str, float],
-    teruggeleverd: dict[str, float],
-    prijzen: dict[str, float],
+    ingekocht: dict[str, float], teruggeleverd: dict[str, float]
 ) -> dict[str, Saldo]:
-    """Saldo per tarief. `prijzen` is de gemiddelde inkoopprijs per tarief.
+    """Saldo per tarief, zoals op een jaarnota.
 
-    Teruglevering valt eerst weg tegen afname in hetzelfde tarief. Een overschot
-    gaat naar verhouding af van wat in de andere tarieven nog open staat; wat dan
-    overblijft krijgt de vergoeding.
+    Wat er is teruggeleverd valt weg tegen de prijs van het eigen tarief, ook als
+    er in dat tarief meer is teruggeleverd dan afgenomen en de rest van de afname
+    in een ander tarief zit. Alleen wat er over alle tarieven samen meer is
+    teruggeleverd dan afgenomen krijgt de vergoeding.
     """
     uit = {n: v for n, v in teruggeleverd.items() if v > 0}
     overschot = {n: max(v - ingekocht.get(n, 0.0), 0.0) for n, v in uit.items()}
-    tekort = {
-        n: v - uit.get(n, 0.0)
-        for n, v in ingekocht.items()
-        if v > uit.get(n, 0.0) and n in prijzen
-    }
-    ruimte, te_verdelen = sum(tekort.values()), sum(overschot.values())
-    dekking = prijs = 0.0
-    if ruimte > 0 and te_verdelen > 0:
-        dekking = min(1.0, ruimte / te_verdelen)
-        prijs = sum(v * prijzen[n] for n, v in tekort.items()) / ruimte
-    return {
-        n: Saldo(
-            1 - overschot[n] / v,
-            overschot[n] / v * dekking * prijs,
-            overschot[n] / v * (1 - dekking),
-        )
-        for n, v in uit.items()
-    }
+    ruimte = sum(max(v - uit.get(n, 0.0), 0.0) for n, v in ingekocht.items())
+    te_verdelen = sum(overschot.values())
+    dekking = min(1.0, ruimte / te_verdelen) if te_verdelen > 0 else 0.0
+    saldi = {}
+    for n, v in uit.items():
+        rest = overschot[n] / v * (1 - dekking)
+        saldi[n] = Saldo(1 - rest, rest)
+    return saldi
 
 
 def saldering(
@@ -400,7 +388,6 @@ def saldering(
     """Saldo per tarief over een heel contractjaar, met en zonder batterij."""
     stroom_ = sorted((t for t in tarieven if t["soort"] == "stroom"), key=_van)
     kwh: list[dict[str, float]] = [{}, {}, {}, {}]
-    euro: list[dict[str, float]] = [{}, {}]
     for (ts, _), w in sorted(blokken.items()):
         t = datetime.fromtimestamp(ts, tz)
         iso = t.date().isoformat()
@@ -409,23 +396,12 @@ def saldering(
         g = tarief_op(stroom_, "stroom", t.date()) or next(
             (x["gegevens"] for x in stroom_ if x["van"] > iso), None
         )
-        naam, prijs = "enkel", None
-        if g:
-            naam, prijs, _ = _vaste_prijs(g, t)
+        naam = _vaste_prijs(g, t)[0] if g else "enkel"
         paar = ((w.get("net_in", 0.0), w.get("net_uit", 0.0)), zonder_batterij(w))
         for i, (in_, uit) in enumerate(paar):
             kwh[2 * i][naam] = kwh[2 * i].get(naam, 0.0) + in_
             kwh[2 * i + 1][naam] = kwh[2 * i + 1].get(naam, 0.0) + uit
-            if prijs is not None:
-                euro[i][naam] = euro[i].get(naam, 0.0) + in_ * prijs
-    uit = []
-    for i in (0, 1):
-        ingekocht, terug = kwh[2 * i], kwh[2 * i + 1]
-        gemiddeld = {
-            n: e / ingekocht[n] if ingekocht[n] else 0.0 for n, e in euro[i].items()
-        }
-        uit.append(verdeel_saldo(ingekocht, terug, gemiddeld))
-    return uit[0], uit[1]
+    return verdeel_saldo(kwh[0], kwh[1]), verdeel_saldo(kwh[2], kwh[3])
 
 
 def _van(t: dict) -> str:
@@ -445,7 +421,7 @@ def bedragen(p: Prijs, kwh_in: float, kwh_uit: float, saldo: Saldo) -> tuple:
     """(inkoop, teruglevering) in euro's."""
     waarde = p.vergoeding
     if p.salderen:
-        waarde = saldo.eigen * p.inkoop + saldo.elders + saldo.rest * p.vergoeding
+        waarde = saldo.eigen * p.inkoop + saldo.rest * p.vergoeding
     return kwh_in * p.inkoop, -kwh_uit * (waarde - p.kosten)
 
 

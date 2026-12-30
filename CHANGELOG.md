@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (30 december 2026)
+
+- Opgelost: salderen bij normaal en dal en bij tijdblokken. Een overschot in het ene tarief werd vergoed tegen de prijs van het andere tarief; het telt nu tegen de prijs van het eigen tarief, zoals op de jaarnota. Contracten met één tarief en dynamische contracten rekenen hetzelfde als voorheen
+
 ## 0.8.0 (30 december 2026)
 
 - Stadsverwarming splitsen in verwarming en tapwater. Optioneel: kies op het tabblad **Meterstanden** de thermostaat van de stadsverwarming

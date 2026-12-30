@@ -52,7 +52,7 @@ def test_salderen_stopt_in_2027():
     assert reken(t, w)["totaal"] == pytest.approx(-0.04)
 
 
-HALF = {date(2026, 3, 1): ({"enkel": k.Saldo(0.5, 0, 0.5)}, {})}
+HALF = {date(2026, 3, 1): ({"enkel": k.Saldo(0.5, 0.5)}, {})}
 
 
 def test_salderen_met_overschot():
@@ -61,9 +61,9 @@ def test_salderen_met_overschot():
     assert r["totaal"] == pytest.approx(-(0.5 * 0.30 + 0.5 * 0.05))
     assert k.contractjaar(t, date(2026, 2, 1)) == (date(2025, 3, 1), date(2026, 3, 1))
     # Eén tarief: er is geen ander tarief om het overschot van af te trekken.
-    saldo = k.verdeel_saldo({"enkel": 10}, {"enkel": 40}, {"enkel": 0.3})
-    assert saldo == {"enkel": k.Saldo(0.25, 0, 0.75)}
-    assert k.verdeel_saldo({"enkel": 10}, {"enkel": 0}, {"enkel": 0.3}) == {}
+    saldo = k.verdeel_saldo({"enkel": 10}, {"enkel": 40})
+    assert saldo == {"enkel": k.Saldo(0.25, 0.75)}
+    assert k.verdeel_saldo({"enkel": 10}, {"enkel": 0}) == {}
 
 
 @pytest.mark.parametrize(
@@ -213,12 +213,13 @@ def dubbel(**g):
     [
         # Alles valt weg binnen het eigen tarief.
         ((200, 100), (100, 50), 100 * 0.30 + 50 * 0.20),
-        # 200 over in normaal gaat af van de 250 in dal, en andersom.
-        ((100, 300), (250, 0), 50 * 0.20),
-        ((250, 0), (100, 300), 50 * 0.30),
+        # Een overschot gaat van de afname in het andere tarief af, maar telt
+        # tegen de prijs van het eigen tarief.
+        ((100, 300), (250, 0), 250 * 0.20 - 200 * 0.30),
+        ((250, 0), (100, 300), 250 * 0.30 - 200 * 0.20),
         # 150 meer teruggeleverd dan afgenomen: daarvoor geldt de vergoeding.
         ((100, 200), (100, 150), -150 * 0.05),
-        ((100, 300), (150, 100), -150 * 0.05),
+        ((100, 300), (150, 100), 50 * 0.20 - 50 * 0.30 - 150 * 0.05),
     ],
 )
 def test_dubbeltarief_streept_tarieven_tegen_elkaar_weg(normaal, dal, bedrag):
@@ -227,6 +228,14 @@ def test_dubbeltarief_streept_tarieven_tegen_elkaar_weg(normaal, dal, bedrag):
     # Terugleverkosten gelden voor alles wat er is teruggeleverd.
     r = nota([dubbel(terugleverkosten=0.01)], blokken)
     assert r == pytest.approx(bedrag + (normaal[1] + dal[1]) * 0.01)
+
+
+def test_dubbeltarief_zoals_op_de_jaarnota():
+    """Leveringstarief per tarief na salderen, energiebelasting over het saldo."""
+    lever_normaal, lever_dal, belasting = 0.16, 0.12, 0.12
+    t = dubbel(prijs_normaal=lever_normaal + belasting, prijs_dal=lever_dal + belasting)
+    r = nota([t], [(NORMAAL, 1700, 2400), (DAL, 1900, 1000)])
+    assert r == pytest.approx(-700 * lever_normaal + 900 * lever_dal + 200 * belasting)
 
 
 ZOMER = {"begin": "1-4", "eind": "30-9"}
@@ -279,12 +288,12 @@ def test_blok_over_middernacht_en_jaarwisseling():
         assert (p.inkoop, p.kosten) == ((0.1, 0) if raak else (0.3, 0.02))
 
 
-def test_salderen_verdeelt_over_andere_tijdblokken():
-    """Overschot in de zomermiddag gaat naar rato van de andere blokken af."""
+def test_salderen_overschot_telt_tegen_eigen_tijdblok():
+    """Overschot in de zomermiddag valt weg tegen de prijs van die middag."""
     b = [("2026-06-02T12:00", 0, 100), ("2026-06-02T18:00", 100, 0)]
     b += [("2026-12-02T18:00", 300, 0)]
     r = nota([seizoen(salderen=True)], b)
-    assert r == pytest.approx(75 * 0.29 + 225 * 0.32)
+    assert r == pytest.approx(100 * 0.29 + 300 * 0.32 - 100 * 0.18)
 
 
 @pytest.mark.parametrize(
