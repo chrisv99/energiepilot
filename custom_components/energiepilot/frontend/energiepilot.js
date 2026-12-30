@@ -53,7 +53,7 @@ const STROOM = {
   vast: [["prijs", "Prijs per kWh", "getal"]],
   dubbel: [["prijs_normaal", "Normaaltarief per kWh", "getal"], ["prijs_dal", "Daltarief per kWh", "getal"], ["dal_vanaf", "Dal begint om", [["23", "23:00"], ["21", "21:00"]]]],
   blokken: [["prijs", "Prijs per kWh buiten de tijdblokken", "getal"]],
-  dynamisch: [["opslag", "Opslag per kWh (zonder btw)", "getal"], ["energiebelasting", "Energiebelasting per kWh (zonder btw)", "getal"], ["btw", "Btw %", "getal"]],
+  dynamisch: [["opslag", "Opslag per kWh (zonder btw)", "getal"], ["energiebelasting", "Energiebelasting per kWh (zonder btw)", "getal"], ["btw", "Btw %", "getal"], ["zonnebonus", "Zonnebonus % op terugleveren overdag (leeg = geen)", "getal"]],
 };
 
 // Tijdblokken: het eerste blok dat past bepaalt de prijs.
@@ -479,7 +479,7 @@ class EnergiepilotCard extends HTMLElement {
         const p = [x.prijs, ...x.blokken.map((b) => b.prijs)];
         return `${euro(Math.min(...p), 3)} tot ${euro(Math.max(...p), 3)}`;
       }
-      return `beurs + ${euro(x.opslag, 3)}`;
+      return `beurs + ${euro(x.opslag, 3)}${x.zonnebonus ? `, zonnebonus ${String(x.zonnebonus).replace(".", ",")}%` : ""}`;
     };
     const lijst = (soort, kop) => {
       const rijen = g.tarieven.filter((t) => t.soort === soort);

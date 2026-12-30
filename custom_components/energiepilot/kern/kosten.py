@@ -6,7 +6,7 @@ Stroombedragen zijn in euro's: positief is betalen, negatief is ontvangen.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import cache
@@ -125,6 +125,11 @@ def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, A
             uit["opslag"] = _getal(g, "opslag", True)
             uit["energiebelasting"] = _getal(g, "energiebelasting", True)
             uit["btw"] = _getal(g, "btw", True)
+            # Optioneel: een opslag in procenten op teruglevering overdag.
+            if bonus := _getal(g, "zonnebonus"):
+                if not 0 < bonus <= 100:
+                    raise Fout("Vul de zonnebonus in als percentage, zoals 10")
+                uit["zonnebonus"] = bonus
         uit["vergoeding"] = _getal(g, "vergoeding")
         uit["terugleverkosten"] = _getal(g, "terugleverkosten")
         # Een bedrag met een min ervoor bedoelt hetzelfde.
@@ -241,11 +246,16 @@ def _vaste_prijs(g: dict, t: datetime) -> tuple[str, float | None, float]:
 
 
 class Markt:
-    """Kale beursprijs op een tijdstip."""
+    """Kale beursprijs op een tijdstip, en of de zon dan op is."""
 
-    def __init__(self, prijzen: Iterable[tuple[int, int, float]] = ()) -> None:
+    def __init__(
+        self,
+        prijzen: Iterable[tuple[int, int, float]] = (),
+        zon_op: Callable[[float], bool] | None = None,
+    ) -> None:
         self.rijen = sorted(prijzen)
         self.starts = [r[0] for r in self.rijen]
+        self.zon_op = zon_op
 
     def op(self, ts: float) -> float | None:
         i = bisect_right(self.starts, ts) - 1
@@ -253,6 +263,15 @@ class Markt:
             return None
         start, duur, prijs = self.rijen[i]
         return prijs if ts < start + duur else None
+
+    def vergoeding(self, g: dict, kaal: float, ts: float) -> float:
+        """Wat een dynamisch contract voor een kwartier teruglevering geeft."""
+        x = kaal + g["vergoeding"]
+        bonus = g.get("zonnebonus", 0)
+        # Alleen als het bedrag positief is; het midden van het kwartier telt.
+        if bonus and x > 0 and self.zon_op and self.zon_op(ts + 450):
+            x *= 1 + bonus / 100
+        return x
 
 
 @dataclass(frozen=True)
@@ -275,14 +294,14 @@ def prijs_op(
     naam, p, terugleverkosten = _vaste_prijs(g, t)
     if p is None:
         # Een uurblok uit de historie krijgt het gemiddelde van zijn kwartieren.
-        delen = [markt.op(ts + i) for i in range(0, duur, 900)]
-        delen = [x for x in delen if x is not None]
+        delen = [(x, markt.op(x)) for x in range(ts, ts + duur, 900)]
+        delen = [(x, kaal) for x, kaal in delen if kaal is not None]
         if not delen:
             return None
-        kaal = sum(delen) / len(delen)
+        kaal = sum(k for _, k in delen) / len(delen)
         p = (kaal + g["opslag"] + g["energiebelasting"]) * (1 + g["btw"] / 100)
         # Bij dynamisch is de vergoeding de beursprijs plus of min een opslag.
-        vergoeding = kaal + g["vergoeding"]
+        vergoeding = sum(markt.vergoeding(g, k, x) for x, k in delen) / len(delen)
     return Prijs(
         p,
         vergoeding,

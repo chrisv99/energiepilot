@@ -82,6 +82,7 @@ kWh te zien.
 - **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.
 - **Salderen** (tot 2027) wordt verrekend vanaf het begin van het contract, per contractjaar. Dat is de begindatum van de periode, of een ingevulde dag en maand als de prijs tijdens het contract wijzigde. Bij meer tarieven valt teruglevering weg tegen de prijs van het eigen tarief, ook als een overschot van de afname in een ander tarief afgaat, zoals op een jaarnota. Alleen wat je over het hele contractjaar meer teruglevert dan je afneemt krijgt de vergoeding. Dag- en maandbedragen zijn dan een benadering.
 - **Dynamisch:** beursprijzen worden bewaard vanaf de installatie. Voor eerdere dagen is er geen prijs, en dat staat erbij.
+- **Zonnebonus** (optioneel, bij een dynamisch contract zoals dat van Zonneplan): een percentage bovenop de terugleververgoeding (beursprijs plus opslag) voor kwartieren tussen zonsopkomst en zonsondergang, alleen als dat bedrag positief is. De zontijden volgen uit de locatie van Home Assistant. Een jaarmaximum van de leverancier wordt niet meegerekend.
 - Een nieuw apparaat begint met de historie die Home Assistant van die sensor heeft. Komt daar later oudere historie bij (tot ongeveer tien dagen terug), dan volgt Energiepilot binnen een uur.
 - Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
 

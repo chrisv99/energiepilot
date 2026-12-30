@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
@@ -42,7 +43,13 @@ def _saldi(
 
 
 def rapport(
-    db: Database, van: date, tot: date, per: str, tz: tzinfo, vandaag: date
+    db: Database,
+    van: date,
+    tot: date,
+    per: str,
+    tz: tzinfo,
+    vandaag: date,
+    zon_op: Callable[[float], bool] | None = None,
 ) -> dict[str, Any]:
     g = grenzen(van, tot, per, tz)
     rijen = db.verbruik(g[0], g[-1])
@@ -67,7 +74,7 @@ def rapport(
         while d <= min(tot, vandaag):
             dagen.append(d)
             d += timedelta(days=1)
-    markt = kosten.Markt(db.marktprijzen(g[0], g[-1]))
+    markt = kosten.Markt(db.marktprijzen(g[0], g[-1]), zon_op)
     uit["kosten"] = kosten.stroom(
         _blokken(rijen),
         g,

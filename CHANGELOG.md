@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0 (30 december 2026)
+
+- Zonnebonus bij een dynamisch contract: een percentage bovenop teruglevering tussen zonsopkomst en zonsondergang. Optioneel: leeg laten is geen bonus
+
 ## 0.8.1 (30 december 2026)
 
 - Opgelost: salderen bij normaal en dal en bij tijdblokken. Een overschot in het ene tarief werd vergoed tegen de prijs van het andere tarief; het telt nu tegen de prijs van het eigen tarief, zoals op de jaarnota. Contracten met één tarief en dynamische contracten rekenen hetzelfde als voorheen

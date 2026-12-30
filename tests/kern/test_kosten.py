@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.energiepilot.kern import kosten as k
+from custom_components.energiepilot.kern.meten import zon_op
 
 TZ = ZoneInfo("Europe/Amsterdam")
 
@@ -89,6 +90,54 @@ def test_dynamisch_en_zonder_prijs():
     assert r["teruglevering"] == pytest.approx(-0.13)
     assert reken(t, {"net_in": 1}) == {"zonder_prijs": 1}
     assert reken([], {"net_in": 1}) == {"zonder_prijs": 1}
+
+
+def test_zon_op_volgt_opkomst_en_ondergang():
+    zon = zon_op(52, 5)
+    for tijd, op in (
+        ("2026-12-30T08:30", False),
+        ("2026-12-30T09:15", True),
+        ("2026-12-30T16:15", True),
+        ("2026-12-30T17:00", False),
+        ("2027-06-21T05:00", False),
+        ("2027-06-21T05:45", True),
+        ("2027-06-21T21:45", True),
+        ("2027-06-21T22:30", False),
+    ):
+        assert zon(ts(tijd)) is op, tijd
+
+
+@pytest.mark.parametrize(
+    "wanneer, kaal, verwacht",
+    [
+        ("2027-03-03T12:00", 0.08, 0.11),  # overdag: 10% over prijs plus opslag
+        ("2027-03-03T03:00", 0.08, 0.10),  # 's nachts niets extra
+        ("2027-03-03T12:00", -0.05, -0.03),  # een negatief bedrag krijgt niets
+    ],
+)
+def test_zonnebonus(wanneer, kaal, verwacht):
+    t = [
+        tarief(
+            vorm="dynamisch",
+            opslag=0,
+            energiebelasting=0,
+            btw=0,
+            vergoeding=0.02,
+            zonnebonus=10,
+        )
+    ]
+    markt = k.Markt([(ts(wanneer), 900, kaal)], zon_op(52, 5))
+    p = k.prijs_op(t, markt, ts(wanneer), 900, TZ)
+    assert p.vergoeding == pytest.approx(verwacht)
+    assert p.inkoop == pytest.approx(kaal)
+
+
+def test_zonnebonus_is_optioneel():
+    g = {"vorm": "dynamisch", "opslag": 0, "energiebelasting": 0, "btw": 0}
+    assert "zonnebonus" not in tarief(**g, zonnebonus="")["gegevens"]
+    assert tarief(**g, zonnebonus="12,5")["gegevens"]["zonnebonus"] == 12.5
+    with pytest.raises(k.Fout, match="zonnebonus"):
+        tarief(**g, zonnebonus=1000)
 
 
 def test_vaste_kosten_per_dag():

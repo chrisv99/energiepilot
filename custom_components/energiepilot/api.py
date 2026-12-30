@@ -19,6 +19,7 @@ import voluptuous as vol
 
 from .const import DOMAIN
 from .kern.kosten import Fout, controleer_tarief, controleer_warmte
+from .kern.meten import zon_op
 from .kern.reeks import PER, TeVeel
 from .opslag import Database, Gesloten
 from .rapport import rapport
@@ -74,8 +75,9 @@ async def ws_reeks(hass, connection, msg) -> None:
         return
     tz = dt_util.get_default_time_zone()
     vandaag = dt_util.now().date()
+    zon = zon_op(hass.config.latitude, hass.config.longitude)
     await _antwoord(
-        hass, connection, msg, lambda db: rapport(db, van, tot, per, tz, vandaag)
+        hass, connection, msg, lambda db: rapport(db, van, tot, per, tz, vandaag, zon)
     )
 
 

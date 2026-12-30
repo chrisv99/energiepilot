@@ -69,8 +69,26 @@ def verdeel(
     return blokken
 
 
+# De zon komt op als de bovenrand zichtbaar wordt: het midden staat dan nog
+# 0,833 graden onder de horizon.
+OPKOMST = math.sin(math.radians(-0.833))
+
+
 def zonnestand(ts: float, breedte: float, lengte: float) -> float:
     """Sinus van de zonshoogte, 0 als de zon onder is. Op een graad nauwkeurig."""
+    return max(_hoogte(ts, breedte, lengte), 0.0)
+
+
+def zon_op(breedte: float, lengte: float) -> Callable[[float], bool]:
+    """Of een tijdstip tussen zonsopkomst en zonsondergang valt."""
+
+    def op(ts: float) -> bool:
+        return _hoogte(ts, breedte, lengte) > OPKOMST
+
+    return op
+
+
+def _hoogte(ts: float, breedte: float, lengte: float) -> float:
     d = datetime.fromtimestamp(ts, UTC)
     dag = d.timetuple().tm_yday + (d.hour + d.minute / 60) / 24
     g = 2 * math.pi * (dag - 1) / 365.25
@@ -91,9 +109,8 @@ def zonnestand(ts: float, breedte: float, lengte: float) -> float:
     minuten = d.hour * 60 + d.minute + d.second / 60 + tijdsvereffening + 4 * lengte
     uurhoek = math.radians(minuten / 4 - 180)
     b = math.radians(breedte)
-    return max(
-        math.sin(b) * math.sin(decl) + math.cos(b) * math.cos(decl) * math.cos(uurhoek),
-        0.0,
+    return math.sin(b) * math.sin(decl) + math.cos(b) * math.cos(decl) * math.cos(
+        uurhoek
     )
 
 
