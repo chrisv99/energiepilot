@@ -85,6 +85,7 @@ class Meetdienst:
         self._prijzen_bekend: list[tuple[int, int, float]] = []
         self._slot = asyncio.Lock()
         self.actief = True
+        self.voorrekenen: asyncio.Task | None = None
         self._schrijffout = False
         self._luisteraars: list[Callable[[], None]] = []
         # Stand van de andere meters toen de zonneteller voor het laatst liep

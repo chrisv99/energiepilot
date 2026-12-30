@@ -454,7 +454,7 @@ class Database:
             )
 
     def hernoem_warmte(self, oud: str, nieuw: str) -> None:
-        with self._transactie() as db:
+        with self._transactie(math.inf) as db:
             db.execute("UPDATE warmte_bron SET bron = ? WHERE bron = ?", (nieuw, oud))
             db.execute(
                 "UPDATE thermostaat SET entiteit = ? WHERE entiteit = ?", (nieuw, oud)
@@ -662,7 +662,7 @@ class Database:
             if len(sleutel) == 10
             else ("warmte_maand", "maand")
         )
-        with self._transactie() as db:
+        with self._transactie(math.inf) as db:
             if waarde is None:
                 db.execute(f"DELETE FROM {tabel} WHERE {kolom} = ?", (sleutel,))
             elif tabel == "warmte_stand":
@@ -693,7 +693,7 @@ class Database:
 
     def koppel_warmte(self, bron: str | None, naam: str = "", wis: bool = False):
         """Zonder bron stopt de koppeling; de gegevens gaan alleen weg met `wis`."""
-        with self._transactie() as db:
+        with self._transactie(math.inf) as db:
             db.execute("DELETE FROM warmte_bron")
             if wis:
                 db.execute("DELETE FROM warmte_uur")
@@ -738,7 +738,7 @@ class Database:
         Bij een andere thermostaat vervallen de uren sinds `vanaf`: die worden
         opnieuw gelezen, zodat een verkeerde keuze te herstellen is.
         """
-        with self._transactie() as db:
+        with self._transactie(math.inf) as db:
             db.execute("DELETE FROM thermostaat")
             if entiteit:
                 db.execute("INSERT INTO thermostaat VALUES (1, ?, ?)", (entiteit, naam))
@@ -779,7 +779,7 @@ class Database:
     def zet_afrekening(
         self, begin: str, voorschot: float | None, bonus: float | None
     ) -> None:
-        with self._transactie() as db:
+        with self._transactie(math.inf, warmte=False) as db:
             db.execute(
                 "INSERT OR REPLACE INTO afrekening VALUES (?, ?, ?)",
                 (begin, voorschot, bonus),

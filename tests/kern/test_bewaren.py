@@ -93,3 +93,11 @@ def test_wijziging_tijdens_het_rekenen_wordt_niet_bewaard(db):
 
     assert db.bewaar("x", reken) == "oud"
     assert not db.is_bewaard("x")
+
+
+def test_voorschot_en_warmte_laten_stroom_staan(db):
+    inkoop(db)
+    voor = [k for k in db._bewaard if k[0] == "stroom"]
+    db.zet_afrekening("2024-01-01", 10, None)
+    db.zet_warmte("2025-03", 2.5, False)
+    assert voor and all(db.is_bewaard(k) for k in voor)

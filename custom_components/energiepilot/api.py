@@ -28,6 +28,7 @@ from .thermostaat import (
     async_volg,
     is_thermostaat,
 )
+from .voorrekenen import async_reken_voor
 from .warmtebron import async_bronnen, async_haal
 
 MAP = Path(__file__).parent
@@ -79,6 +80,13 @@ async def ws_reeks(hass, connection, msg) -> None:
     await _antwoord(
         hass, connection, msg, lambda db: rapport(db, van, tot, per, tz, vandaag, zon)
     )
+
+
+def _reken_voor(hass: HomeAssistant) -> None:
+    """Na een ander tarief kloppen alle eerder berekende jaren niet meer."""
+    for e in hass.config_entries.async_entries(DOMAIN):
+        if e.state is ConfigEntryState.LOADED:
+            async_reken_voor(hass, e)
 
 
 def _afrekening(hass: HomeAssistant, begin: date | None):
@@ -181,6 +189,7 @@ async def ws_tarief_zet(hass, connection, msg) -> None:
         return _beheer(db)
 
     await _antwoord(hass, connection, msg, werk)
+    _reken_voor(hass)
 
 
 @websocket_api.websocket_command(
@@ -194,6 +203,7 @@ async def ws_tarief_wis(hass, connection, msg) -> None:
         return _beheer(db)
 
     await _antwoord(hass, connection, msg, werk)
+    _reken_voor(hass)
 
 
 @websocket_api.websocket_command(

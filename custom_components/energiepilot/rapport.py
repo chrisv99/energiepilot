@@ -147,6 +147,24 @@ def rapport(
     )
 
 
+def klaar_te_zetten(
+    db: Database,
+    tz: tzinfo,
+    vandaag: date,
+    zon_op: Callable[[float], bool] | None = None,
+) -> list[Callable[[], Any]]:
+    """Wat er vooraf te berekenen is: elk jaar met metingen, en alle jaren samen."""
+    if (eerste := db.eerste()) is None:
+        return []
+    begin = datetime.fromtimestamp(eerste, tz).year
+    vragen = [
+        (date(j, 1, 1), date(j, 12, 31), "maand")
+        for j in range(vandaag.year, begin - 1, -1)
+    ]
+    vragen.append((date(vandaag.year - 9, 1, 1), date(vandaag.year, 12, 31), "jaar"))
+    return [partial(rapport, db, *v, tz, vandaag, zon_op) for v in vragen]
+
+
 def _rapport(
     db: Database,
     van: date,

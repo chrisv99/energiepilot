@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.3 (30 december 2026)
+
+- Na een herstart en na een tariefwijziging worden de jaren op de achtergrond alvast berekend, zodat Jaar en Jaren meteen openen
+- Een voorschot, bonus of meterstand invullen laat de berekende jaren staan
+
 ## 0.10.2 (30 december 2026)
 
 - Jaarafrekening: het betaalde voorschot staat ter info onder het totaal; het telt niet mee in het totaal

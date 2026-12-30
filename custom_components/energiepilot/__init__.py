@@ -43,6 +43,7 @@ from .historie import async_neem_over as neem_historie_over
 from .meetdienst import Meetdienst, Meter
 from .opslag import Database, Gesloten, TeNieuw
 from .thermostaat import async_volg as volg_thermostaat
+from .voorrekenen import async_reken_voor
 from .warmtebron import async_haal as haal_warmte
 
 _LOGGER = logging.getLogger(__name__)
@@ -188,6 +189,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
         except Exception:
             # Het meten gaat door; bij de volgende start opnieuw.
             _LOGGER.exception("Historie overnemen is mislukt")
+        if dienst.actief:
+            async_reken_voor(hass, entry)
 
     entry.async_on_unload(async_at_started(hass, tot_sluiting(begin)))
 

@@ -87,6 +87,8 @@ async def huis(hass, freezer, tmp_path, monkeypatch):
     monkeypatch.setattr(
         "custom_components.energiepilot.Path", lambda _: tmp_path / "energiepilot"
     )
+    monkeypatch.setattr("custom_components.energiepilot.voorrekenen.WACHT_S", 0)
+    monkeypatch.setattr("custom_components.energiepilot.voorrekenen.ADEM_S", 0)
     await hass.config.async_set_time_zone("Europe/Amsterdam")
     freezer.move_to(T0)
     h = Huis(hass, freezer)

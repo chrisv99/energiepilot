@@ -1,5 +1,7 @@
 """De websocket van de kaart en het meegeleverde dashboard."""
 
+from datetime import date
+
 import pytest
 
 from .conftest import T0
@@ -129,3 +131,29 @@ async def test_jaren_en_jaarafrekening(huis, hass, hass_ws_client):
     )["result"]
     assert r["rekening"]["voorschot"] == 50
     assert r["rekening"]["totaal"] == pytest.approx(n["totaal"] - 25)
+
+
+async def test_jaren_staan_klaar_na_start_en_tariefwijziging(
+    huis, hass, hass_ws_client
+):
+    await huis.start()
+    await huis.loop(30, net_in=1.2)
+    ws = await hass_ws_client(hass)
+
+    def klaar() -> set:
+        return {(k[1], k[3]) for k in huis.dienst.db._bewaard if k[0] == "rapport"}
+
+    g = {"vorm": "vast", "prijs": 0.5, "vast_per_maand": 10}
+    t = {"soort": "stroom", "naam": "a", "van": "2026-01-01", "gegevens": g}
+    await ws.send_json_auto_id({"type": "energiepilot/tarief_zet", "tarief": t})
+    assert (await ws.receive_json())["success"]
+    await hass.async_block_till_done(wait_background_tasks=True)
+    verwacht = {(date(2027, 1, 1), "maand"), (date(2018, 1, 1), "jaar")}
+    assert klaar() == verwacht
+
+    # Na opnieuw laden is het geheugen leeg en worden ze weer klaargezet.
+    oud = huis.dienst.db
+    assert await hass.config_entries.async_reload(huis.entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert huis.dienst.db is not oud
+    assert klaar() == verwacht
