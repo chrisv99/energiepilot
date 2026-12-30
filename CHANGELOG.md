@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 (30 december 2026)
+
+- Overzicht **Jaren**: verbruik en kosten van maximaal tien jaar naast elkaar
+- Tabblad **Jaarafrekening**: de afrekening van stroom per contractjaar, opgebouwd zoals die van je leverancier, met je voorschot en een eenmalige bonus
+- Loopt het contractjaar nog, dan schat Energiepilot de rest uit je verbruik op dezelfde dagen een jaar eerder
+- Het begin van het contract is nu bij elk tarief in te vullen, ook zonder salderen
+
 ## 0.9.0 (30 december 2026)
 
 - Zonnebonus bij een dynamisch contract: een percentage bovenop teruglevering tussen zonsopkomst en zonsondergang. Optioneel: leeg laten is geen bonus

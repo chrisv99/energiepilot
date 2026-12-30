@@ -59,7 +59,7 @@ maand, dag, uur of kwartier.
 
 ## Dashboard
 
-- Jaar, maand en dag; tik of klik op een staaf om in te zoomen. Een dag is te zien in kwartieren, uren of dagdelen. Klik op de datum om direct een andere dag, maand of jaar te kiezen.
+- Jaren (maximaal tien), jaar, maand en dag; tik of klik op een staaf om in te zoomen. Een dag is te zien in kwartieren, uren of dagdelen. Klik op de datum om direct een andere dag, maand of jaar te kiezen.
 - Tegels met kosten, bespaard door batterij, verbruik, van het net, teruglevering, zonopwek en batterij in en uit.
 - Uitklapbaar een tabel met alle waarden, bij een dag per dagdeel.
 - Grafiek met eigen zon, batterij en net; wat geschat is, is gearceerd.
@@ -87,6 +87,16 @@ kWh te zien.
 - Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
 
 Alleen een beheerder kan tarieven en standen wijzigen.
+
+### Jaarafrekening
+
+Het tabblad **Jaarafrekening** laat per contractjaar zien wat je voor stroom betaalt: afname, teruglevering, salderen, vaste kosten en de vermindering energiebelasting. Vul je voorschot per maand in en je ziet of je ongeveer geld terugkrijgt of moet bijbetalen.
+
+- **Contractjaar:** loopt van het begin van het contract tot een jaar later, of tot het laatste tarief van dat contract eindigt. Wijzigt de prijs tijdens het contract, vul dan bij elke periode dezelfde begindatum in.
+- **Lopend jaar:** wat nog moet komen is geschat uit je verbruik op dezelfde dagen een jaar eerder. Verbruik je nu anders, bijvoorbeeld door een batterij, dan wijkt de uitkomst af.
+- **Onvolledig:** ontbreekt er een tarief, dan is er geen totaal. Ontbreken er metingen, dan staat dat erbij.
+
+Het blijft een benadering: je leverancier rekent met eigen meterstanden.
 
 ### Stadsverwarming koppelen
 

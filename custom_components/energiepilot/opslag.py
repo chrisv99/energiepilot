@@ -27,7 +27,7 @@ from .kern.meten import KWARTIER_S, UUR_S, Blok
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSIE = 5
+VERSIE = 6
 KOPIEEN = 4
 STAND_DAGEN = 60
 TERUG_S = 2 * UUR_S  # zo ver terug kan een verandering begonnen zijn
@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS warmte_uur (start INTEGER PRIMARY KEY, gj REAL NOT NU
     kosten REAL, vast REAL);
 CREATE TABLE IF NOT EXISTS thermostaat (id INTEGER PRIMARY KEY CHECK (id = 1),
     entiteit TEXT NOT NULL, naam TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS afrekening (begin TEXT PRIMARY KEY, voorschot REAL,
+    bonus REAL);
 CREATE TABLE IF NOT EXISTS stook_uur (start INTEGER PRIMARY KEY,
     gezien_s REAL NOT NULL, stook_s REAL NOT NULL, entiteit TEXT NOT NULL);
 """
@@ -716,6 +718,23 @@ class Database:
             db.executemany(
                 "INSERT OR REPLACE INTO stook_uur VALUES (?, ?, ?, ?)",
                 [(start, *w, entiteit) for start, w in uren.items()],
+            )
+
+    def afrekening(self, begin: str) -> tuple[float | None, float | None]:
+        """(voorschot per maand, eenmalige bonus) van een contractjaar."""
+        with self._slot:
+            rij = self.db.execute(
+                "SELECT voorschot, bonus FROM afrekening WHERE begin = ?", (begin,)
+            ).fetchone()
+        return (rij[0], rij[1]) if rij else (None, None)
+
+    def zet_afrekening(
+        self, begin: str, voorschot: float | None, bonus: float | None
+    ) -> None:
+        with self._transactie() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO afrekening VALUES (?, ?, ?)",
+                (begin, voorschot, bonus),
             )
 
     def marktprijzen(self, van: int, tot: int) -> list[tuple[int, int, float]]:

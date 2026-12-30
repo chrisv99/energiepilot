@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-PER = ("maand", "dag", "dagdeel", "uur", "kwartier")
+PER = ("jaar", "maand", "dag", "dagdeel", "uur", "kwartier")
 DAGDEEL_UUR = 6
 MAX_STAVEN = 3000  # ruim een maand in kwartieren
 
@@ -28,13 +28,17 @@ def grenzen(van: date, tot: date, per: str, tz: tzinfo) -> list[int]:
         if aantal > MAX_STAVEN:
             raise TeVeel(aantal)
         return [*range(_ts(van, tz), eind, stap), eind]
-    if (tot - van).days >= MAX_STAVEN * (31 if per == "maand" else 1):
+    if (tot - van).days >= MAX_STAVEN * {"jaar": 366, "maand": 31}.get(per, 1):
         raise TeVeel((tot - van).days)
     uit, d = [], van
     while d <= tot:
         if per == "dagdeel":
             uit += [_ts(d, tz, u) for u in range(0, 24, DAGDEEL_UUR)]
-        elif per == "dag" or d == van or d.day == 1:
+        elif (
+            per == "dag"
+            or d == van
+            or (d.day == 1 and (per == "maand" or d.month == 1))
+        ):
             uit.append(_ts(d, tz))
         d += timedelta(days=1)
     return [*uit, eind]

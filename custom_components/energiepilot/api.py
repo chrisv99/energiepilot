@@ -22,7 +22,7 @@ from .kern.kosten import Fout, controleer_tarief, controleer_warmte
 from .kern.meten import zon_op
 from .kern.reeks import PER, TeVeel
 from .opslag import Database, Gesloten
-from .rapport import rapport
+from .rapport import jaarafrekening, rapport
 from .thermostaat import (
     TERUG,
     async_volg,
@@ -79,6 +79,45 @@ async def ws_reeks(hass, connection, msg) -> None:
     await _antwoord(
         hass, connection, msg, lambda db: rapport(db, van, tot, per, tz, vandaag, zon)
     )
+
+
+def _afrekening(hass: HomeAssistant, begin: date | None):
+    tz = dt_util.get_default_time_zone()
+    vandaag = dt_util.now().date()
+    zon = zon_op(hass.config.latitude, hass.config.longitude)
+    return lambda db: jaarafrekening(db, begin, tz, vandaag, zon)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/afrekening", vol.Optional("begin"): cv.date}
+)
+@websocket_api.async_response
+async def ws_afrekening(hass, connection, msg) -> None:
+    """De jaarafrekening van een contractjaar; zonder begin die van nu."""
+    await _antwoord(hass, connection, msg, _afrekening(hass, msg.get("begin")))
+
+
+_BEDRAG = vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=100000)))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/afrekening_zet",
+        vol.Required("begin"): cv.date,
+        vol.Required("voorschot"): _BEDRAG,
+        vol.Required("bonus"): _BEDRAG,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_afrekening_zet(hass, connection, msg) -> None:
+    lees = _afrekening(hass, msg["begin"])
+
+    def werk(db: Database) -> dict:
+        db.zet_afrekening(msg["begin"].isoformat(), msg["voorschot"], msg["bonus"])
+        return lees(db)
+
+    await _antwoord(hass, connection, msg, werk)
 
 
 def _beheer(db: Database) -> dict[str, Any]:
@@ -262,6 +301,8 @@ async def ws_dashboard(
 @callback
 def async_registreer_opdrachten(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_reeks)
+    websocket_api.async_register_command(hass, ws_afrekening)
+    websocket_api.async_register_command(hass, ws_afrekening_zet)
     websocket_api.async_register_command(hass, ws_beheer)
     websocket_api.async_register_command(hass, ws_tarief_zet)
     websocket_api.async_register_command(hass, ws_tarief_wis)

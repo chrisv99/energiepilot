@@ -137,7 +137,8 @@ def controleer_tarief(t: dict[str, Any], anderen: Iterable[dict]) -> dict[str, A
         if uit["vermindering_per_jaar"] > 5000:
             raise Fout("De vermindering lijkt te hoog; staat de komma goed?")
         uit["salderen"] = bool(g.get("salderen"))
-        if uit["salderen"] and (start := str(g.get("contractstart") or "").strip()):
+        # Ook zonder salderen: periodes met hetzelfde begin zijn één afrekening.
+        if start := str(g.get("contractstart") or "").strip():
             uit["contractstart"] = _dagmaand(start, "het begin van het contract")
     for a in anderen:
         if a["soort"] != soort or a.get("id") == t.get("id"):

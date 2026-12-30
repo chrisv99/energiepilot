@@ -84,12 +84,17 @@ function afgeleid(w) {
 
 function periode(zicht, d) {
   const j = d.getFullYear(), m = d.getMonth();
+  if (zicht === "jaren") {
+    const nu = new Date().getFullYear();
+    return [new Date(nu - 9, 0, 1), new Date(nu, 11, 31)];
+  }
   if (zicht === "jaar") return [new Date(j, 0, 1), new Date(j, 11, 31)];
   if (zicht === "maand") return [new Date(j, m, 1), new Date(j, m + 1, 0)];
   return [d, d];
 }
 
 function titel(zicht, d) {
+  if (zicht === "jaren") return "Alle jaren";
   if (zicht === "jaar") return `${d.getFullYear()}`;
   if (zicht === "maand") return `${MAANDEN[d.getMonth()]} ${d.getFullYear()}`;
   return `${DAGEN[d.getDay()]} ${d.getDate()} ${MAANDEN[d.getMonth()]} ${d.getFullYear()}`;
@@ -98,6 +103,7 @@ function titel(zicht, d) {
 function naamVanBlok(per, d, lang) {
   const uu = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
+  if (per === "jaar") return `${d.getFullYear()}`;
   if (per === "maand") return lang ? `${MAANDEN[d.getMonth()]} ${d.getFullYear()}` : d.toLocaleDateString("nl-NL", { month: "short" }).replace(".", "");
   if (per === "dag") return lang ? `${DAGEN[d.getDay()]} ${d.getDate()} ${MAANDEN[d.getMonth()]}` : `${d.getDate()}`;
   if (per === "dagdeel") return DAGDELEN[Math.floor(d.getHours() / 6)];
@@ -177,7 +183,7 @@ class EnergiepilotCard extends HTMLElement {
   }
 
   get _per() {
-    return { jaar: "maand", maand: "dag", dag: this._fijn }[this._zicht];
+    return { jaren: "jaar", jaar: "maand", maand: "dag", dag: this._fijn }[this._zicht];
   }
 
   async _laad() {
@@ -212,7 +218,8 @@ class EnergiepilotCard extends HTMLElement {
 
   _zoom(i) {
     const d = new Date(this._data.blokken[i].van);
-    if (this._zicht === "jaar") this._zicht = "maand";
+    if (this._zicht === "jaren") this._zicht = "jaar";
+    else if (this._zicht === "jaar") this._zicht = "maand";
     else if (this._zicht === "maand") this._zicht = "dag";
     else return;
     this._datum = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -226,6 +233,7 @@ class EnergiepilotCard extends HTMLElement {
   // De titel is zelf de kiezer: het veld van de browser ligt er onzichtbaar op.
   _kiezer(begin, vandaag) {
     const tekst = titel(this._zicht, this._datum);
+    if (this._zicht === "jaren") return `<span class="titel">${tekst}</span>`;
     const laatste = iso(vandaag), eerste = begin ? iso(begin) : "";
     let veld;
     if (this._zicht === "dag")
@@ -254,17 +262,17 @@ class EnergiepilotCard extends HTMLElement {
     const [van, tot] = periode(this._zicht, this._datum);
     const vandaag = new Date(new Date().setHours(0, 0, 0, 0));
     const begin = data?.eerste ? new Date(`${data.eerste}T00:00`) : null;
-    const tabs = `<nav>${[["overzicht", "Overzicht"], ["tarieven", "Tarieven"], ["standen", "Meterstanden"]]
+    const tabs = `<nav>${[["overzicht", "Overzicht"], ["afrekening", "Jaarafrekening"], ["tarieven", "Tarieven"], ["standen", "Meterstanden"]]
       .map(([t, n]) => this._knop(`t:${t}`, n, t === this._tab)).join("")}</nav>`;
 
     const balk = this._tab !== "overzicht" ? "" : `<div class="balk">
       <div class="groep">
-        ${this._knop("vorige", "‹", false, begin && van <= begin, "Vorige periode")}
+        ${this._zicht === "jaren" ? "" : this._knop("vorige", "‹", false, begin && van <= begin, "Vorige periode")}
         ${this._kiezer(begin, vandaag)}
-        ${this._knop("volgende", "›", false, tot >= vandaag, "Volgende periode")}
+        ${this._zicht === "jaren" ? "" : this._knop("volgende", "›", false, tot >= vandaag, "Volgende periode")}
       </div>
       <div class="groep">
-        ${["jaar", "maand", "dag"].map((z) => this._knop(`z:${z}`, z[0].toUpperCase() + z.slice(1), z === this._zicht)).join("")}
+        ${["jaren", "jaar", "maand", "dag"].map((z) => this._knop(`z:${z}`, z[0].toUpperCase() + z.slice(1), z === this._zicht)).join("")}
         ${this._knop("vandaag", "Vandaag")}
       </div>
     </div>`;
@@ -274,6 +282,7 @@ class EnergiepilotCard extends HTMLElement {
     if (this._fout) inhoud = `<div class="leeg">Energiepilot: ${veilig(this._fout)}</div>`;
     else if (this._tab === "tarieven") inhoud = this._tarieven();
     else if (this._tab === "standen") inhoud = this._standen();
+    else if (this._tab === "afrekening") inhoud = this._afrekening();
     else if (!data) inhoud = `<div class="leeg">Laden…</div>`;
     else inhoud = this._inhoud(data);
 
@@ -314,6 +323,10 @@ class EnergiepilotCard extends HTMLElement {
       };
     });
     this._grafieken.forEach((g, n) => this._koppelGrafiek(g, n));
+    const jaar = this.shadowRoot.querySelector("[data-jaar]");
+    if (jaar) jaar.onchange = () => this._rekening(jaar.value);
+    const bedragen = [...this.shadowRoot.querySelectorAll("[data-afr]")];
+    bedragen.forEach((el) => (el.onchange = () => this._zetRekening(bedragen)));
   }
 
   _doe(actie) {
@@ -338,6 +351,7 @@ class EnergiepilotCard extends HTMLElement {
       this._tab = wie;
       this._form = null;
       this._fout = this._melding = null;
+      if (wie === "afrekening") return this._rekening(this._afrBegin);
       return wie === "overzicht" ? this._laad() : this._beheer({ type: "energiepilot/beheer" });
     }
     if (actie === "koppel") return this._koppel();
@@ -380,6 +394,78 @@ class EnergiepilotCard extends HTMLElement {
     } else if (wat === "z") this._zicht = wie;
     else if (wat === "f") this._fijn = wie;
     this._laad();
+  }
+
+  async _rekening(begin, vraag) {
+    this._afrBegin = begin;
+    const nr = (this._afrVraag = (this._afrVraag || 0) + 1);
+    try {
+      const data = await this._hass.callWS(vraag || { type: "energiepilot/afrekening", ...(begin ? { begin } : {}) });
+      if (nr !== this._afrVraag) return;
+      this._afr = data;
+      this._fout = this._melding = null;
+    } catch (fout) {
+      if (nr !== this._afrVraag) return;
+      if (vraag) this._melding = fout.message || String(fout);
+      else this._fout = fout.message || String(fout);
+    }
+    this._teken();
+  }
+
+  _zetRekening(velden) {
+    const uit = { type: "energiepilot/afrekening_zet", begin: this._afr.rekening.begin };
+    for (const el of velden) {
+      const tekst = el.value.trim().replace(",", ".");
+      const waarde = tekst === "" ? null : Number(tekst);
+      if (waarde !== null && !(waarde >= 0)) {
+        this._melding = "Vul een bedrag van 0 of hoger in.";
+        return this._teken();
+      }
+      uit[el.dataset.afr] = waarde;
+    }
+    return this._rekening(uit.begin, uit);
+  }
+
+  _afrekening() {
+    const d = this._afr;
+    if (!d) return `<div class="leeg">Laden…</div>`;
+    const r = d.rekening;
+    if (!r) return `<div class="leeg">Nog geen afrekening. Voeg bij <b>Tarieven</b> een stroomtarief toe.</div>`;
+    const kort = (t) => datum(t).slice(0, 5);
+    const loopt = r.tot >= r.vandaag, straks = r.begin > r.vandaag;
+    const status = straks ? "Nog niet begonnen: alles is een verwachting" : loopt ? `Lopend jaar: gemeten tot ${datum(r.vandaag)}, daarna een verwachting` : "Afgesloten jaar";
+    const keuze = `<select data-jaar aria-label="Kies een contractjaar">${d.jaren.map((j) => `<option value="${j.begin}" ${j.begin === r.begin ? "selected" : ""}>${datum(j.begin)} t/m ${datum(j.tot)} · ${veilig(j.naam)}</option>`).join("")}</select>`;
+    const voorschot = r.voorschot === null ? null : r.voorschot * r.maanden;
+    const verschil = voorschot === null || r.totaal === null ? null : voorschot - r.totaal;
+    const tegel = (naam, waarde, onder, kleur) => `<article><div class="klein">${naam}</div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div><small>${onder}</small></article>`;
+    const veld = (naam, label, waarde) => `<article><label class="klein">${label}<input data-afr="${naam}" inputmode="decimal" value="${waarde === null ? "" : String(waarde).replace(".", ",")}" ${this._hass.user?.is_admin === false ? "disabled" : ""}></label></article>`;
+    const tegels = [
+      tegel(loopt ? "Verwacht jaarbedrag" : "Jaarbedrag", r.totaal === null ? "–" : euro(r.totaal), "alleen stroom"),
+      veld("voorschot", "Voorschot per maand (€)", r.voorschot),
+      veld("bonus", "Eenmalige bonus (€)", r.bonus),
+      verschil === null ? tegel("Terug of bijbetalen", "–", r.voorschot === null ? "vul je voorschot in" : "geen totaal")
+        : tegel(loopt ? (verschil >= 0 ? "Verwacht terug te krijgen" : "Verwacht bij te betalen") : verschil >= 0 ? "Terug te krijgen" : "Bij te betalen", euro(Math.abs(verschil)), `${r.maanden} × ${euro(r.voorschot)} voorschot`, verschil >= 0 ? KLEUR.opbrengst : KLEUR.verlies),
+    ].join("");
+    const toelichting = (x) => x.kwh !== undefined ? `${getal(x.kwh, 0)} kWh × ${euro(x.prijs, 5)}`
+      : x.per_maand !== undefined ? `${x.dagen} dagen, ${euro(x.per_maand)} per maand` : x.dagen !== undefined ? `${x.dagen} dagen` : "";
+    let groep = "", rijen = "";
+    for (const x of r.regels) {
+      if (x.groep !== groep) {
+        groep = x.groep;
+        rijen += `<tr class="kopje"><td colspan="3">${groep}</td></tr>`;
+      }
+      rijen += `<tr><td>${veilig(x.naam)}</td><td data-k="">${toelichting(x)}</td><td>${euro(x.bedrag)}</td></tr>`;
+    }
+    const { gemeten: g, verwacht: v } = r.kwh;
+    const stroom = (w) => `${getal(w.net_in, 0)} kWh van het net, ${getal(w.net_uit, 0)} kWh teruggeleverd`;
+    return `<div class="balk">${keuze}</div>
+      <p class="klein">${status}${straks ? "" : ` · gemeten: ${stroom(g)}`}${loopt ? ` · nog verwacht: ${stroom(v)}` : ""}</p>
+      ${r.meldingen.map((m) => `<p class="melding"><ha-icon icon="mdi:alert-outline"></ha-icon>${veilig(m)}</p>`).join("")}
+      ${this._melding ? `<p class="fout">${veilig(this._melding)}</p>` : ""}
+      <section>${tegels}</section>
+      <figure><figcaption>Afrekening ${kort(r.begin)} t/m ${kort(r.tot)}</figcaption><div class="schuif"><table class="stapel nota"><tbody>${rijen}
+        <tr class="som"><td>Totaal stroom</td><td></td><td>${r.totaal === null ? "–" : euro(r.totaal)}</td></tr></tbody></table></div></figure>
+      <p class="klein">Een benadering: je leverancier rekent met eigen meterstanden en kan anders afronden.${loopt ? " De verwachting komt uit je verbruik op dezelfde dagen een jaar eerder, tegen de ingevulde tarieven. Verbruik je nu anders, bijvoorbeeld door een batterij, dan wijkt die af." : ""}</p>`;
   }
 
   async _beheer(vraag) {
@@ -502,7 +588,7 @@ class EnergiepilotCard extends HTMLElement {
           ["vast_per_maand", "Vaste kosten per maand", "getal"],
           ["vermindering_per_jaar", "Vermindering energiebelasting per jaar (met btw)", "getal"],
           ["salderen", "Salderen (tot 2027)", "vink"]);
-        if (f.salderen) velden.push(["contractstart", "Begin contract, dag-maand (leeg = Vanaf)", "dagmaand"]);
+        velden.push(["contractstart", "Begin contract, dag-maand (leeg = Vanaf)", "dagmaand"]);
         if (f.vorm === "blokken") velden.push(["blokken", "", "blokken"]);
       }
       form = this._formulier(f.id ? "Periode wijzigen" : "Nieuwe periode", velden);
@@ -602,6 +688,12 @@ class EnergiepilotCard extends HTMLElement {
     if (zonder > 0.05) uit += `<p class="klein">Voor ${kwh(zonder)} is geen tarief of beursprijs bekend; dat zit niet in de bedragen.</p>`;
     else if (!geld.length && data.meters.length) uit += `<p class="klein">Voeg bij <b>Tarieven</b> een periode toe om ook prijzen en kosten te zien.</p>`;
 
+    if (this._zicht === "jaren" && data.eerste) {
+      const start = new Date(`${data.eerste}T00:00`);
+      const later = start.getMonth() || start.getDate() > 1;
+      uit += `<p class="klein">${later ? `${start.getFullYear()} begint op ${start.getDate()} ${MAANDEN[start.getMonth()]}. ` : ""}${new Date().getFullYear()} loopt nog. Tik op een jaar in een grafiek om in te zoomen.</p>`;
+    }
+
     const geschat = blokken.reduce((s, b) => s + b.geschat, 0);
     if (data.meters.length)
       uit += figuur("Energie", fijn, this._grafiek({
@@ -652,7 +744,7 @@ class EnergiepilotCard extends HTMLElement {
     // Stadsverwarming: kosten als staven (links) en verbruik als lijn (rechts).
     // Per dag en uur alleen met echte waarden; die komen van een gekoppelde bron.
     const warmte = dag ? (data.warmte_uren || []).map((u) => ({ van: u.van, h: { gj: u.gj, verbruik: u.kosten || 0, vast: 0, totaal: u.kosten || 0, geschat: u.geschat, splitsing: uurSplitsing(u) } }))
-      : this._zicht === "jaar" || warm.some((h) => h.bron) ? blokken : [];
+      : this._zicht === "jaar" || this._zicht === "jaren" || warm.some((h) => h.bron) ? blokken : [];
     if (warm.length && warmte.length) {
       const perWarmte = dag ? "uur" : per;
       const metKosten = warmte.some((b) => b.h?.totaal);
@@ -912,6 +1004,12 @@ const STIJL = `
   fieldset .velden { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); align-items: end; margin: 4px 0 8px; }
   legend { padding: 0 6px; font-weight: 500; }
   .fout { color: var(--error-color, #db4437); }
+  .melding { margin: 8px 0; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--warning-color, #ff9800); font-size: .9em; }
+  .melding ha-icon { --mdc-icon-size: 18px; vertical-align: -3px; margin-right: 6px; color: var(--warning-color, #ff9800); }
+  article label { opacity: 1; }
+  article input { width: 100%; box-sizing: border-box; }
+  figure .nota tr.kopje td { font-weight: 500; padding-top: 14px; text-align: left; }
+  figure .nota td:nth-child(2) { opacity: .75; }
   td button { height: 28px; padding: 0 10px; margin-left: 4px; font-size: .85em; }
   :host([smal]) .stapel, :host([smal]) .stapel tbody { display: block; width: 100%; }
   :host([smal]) .stapel thead, :host([smal]) .stapel .koprij { display: none; }
@@ -919,6 +1017,7 @@ const STIJL = `
   :host([smal]) .stapel td { border: 0; padding: 0 4px; width: auto; }
   :host([smal]) .stapel td:first-child { flex-basis: 100%; text-align: left; }
   :host([smal]) .stapel td:empty { display: none; }
+  :host([smal]) .nota td:first-child { font-weight: 500; }
   :host([smal]) .stapel td[data-k]::before { content: attr(data-k) " "; color: var(--secondary-text-color); font-size: .85em; }
   .leeg { color: var(--secondary-text-color); }
   .balk, .kop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
@@ -929,7 +1028,9 @@ const STIJL = `
     background: var(--knop); border: 1px solid rgba(127,127,127,.25); border-radius: 18px; }
   :host([smal]) .balk .groep { width: 100%; }
   :host([smal]) .balk .titel { flex: 1; min-width: 0; }
-  :host([smal]) .balk .groep + .groep button, :host([smal]) nav button { flex: 1; padding: 0 6px; }
+  :host([smal]) .balk .groep + .groep button { flex: 1; padding: 0 6px; }
+  :host([smal]) nav { flex-wrap: wrap; }
+  :host([smal]) nav button { flex: 1 1 40%; padding: 0 6px; }
   .titel:hover, button:not(.aan):not(:disabled):hover { background: var(--knop-aan); }
   .titel:focus-within { border-color: var(--primary-color); }
   .titel ha-icon { --mdc-icon-size: 20px; opacity: .7; }

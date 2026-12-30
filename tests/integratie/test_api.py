@@ -82,3 +82,50 @@ async def test_tarief_warmte_en_kosten(huis, hass, hass_ws_client):
     for x in r["tarieven"]:
         r = (await stuur(type="energiepilot/tarief_wis", tarief_id=x["id"]))["result"]
     assert r["tarieven"] == [] and len(r["standen"]) == 2
+
+
+async def test_jaren_en_jaarafrekening(huis, hass, hass_ws_client):
+    await huis.start()
+    await huis.loop(30, net_in=1.2)
+    ws = await hass_ws_client(hass)
+
+    async def stuur(**m):
+        await ws.send_json_auto_id(m)
+        return await ws.receive_json()
+
+    r = (await stuur(type="energiepilot/afrekening"))["result"]
+    assert r == {"jaren": [], "rekening": None}
+
+    jaar = T0.date().year
+    g = {"vorm": "vast", "prijs": 0.5, "vast_per_maand": 10}
+    t = {"soort": "stroom", "naam": "a", "van": "2026-01-01", "gegevens": g}
+    assert (await stuur(type="energiepilot/tarief_zet", tarief=t))["success"]
+
+    r = (
+        await stuur(
+            type="energiepilot/reeks",
+            van=f"{jaar - 9}-01-01",
+            tot=f"{jaar}-12-31",
+            per="jaar",
+        )
+    )["result"]
+    # Lege jaren van voor de eerste meting staan er niet in.
+    assert len(r["blokken"]) == 1
+    assert r["kosten"][0]["inkoop"] > 0
+
+    r = (await stuur(type="energiepilot/afrekening"))["result"]
+    n = r["rekening"]
+    assert n["begin"] == r["jaren"][-1]["begin"] or n["begin"] <= T0.date().isoformat()
+    assert n["totaal"] is not None
+    assert n["voorschot"] is None
+
+    r = (
+        await stuur(
+            type="energiepilot/afrekening_zet",
+            begin=n["begin"],
+            voorschot=50,
+            bonus=25,
+        )
+    )["result"]
+    assert r["rekening"]["voorschot"] == 50
+    assert r["rekening"]["totaal"] == pytest.approx(n["totaal"] - 25)

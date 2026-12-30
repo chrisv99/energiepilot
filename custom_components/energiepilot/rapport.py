@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from .kern import kosten, tapwater
+from .kern import afrekening, kosten, tapwater
 from .kern.reeks import grenzen, reeks, sleutel
 from .opslag import Database
 
@@ -51,13 +51,8 @@ def rapport(
     vandaag: date,
     zon_op: Callable[[float], bool] | None = None,
 ) -> dict[str, Any]:
-    g = grenzen(van, tot, per, tz)
-    rijen = db.verbruik(g[0], g[-1])
-    uit = reeks(rijen, van, tot, per, tz)
     eerste = db.eerste()
     eerste_dag = None if eerste is None else datetime.fromtimestamp(eerste, tz).date()
-    uit["eerste"] = None if eerste_dag is None else eerste_dag.isoformat()
-
     tarieven = db.tarieven()
     standen, maanden = db.warmte()
     uren = db.warmte_uren()
@@ -66,6 +61,13 @@ def rapport(
     delen_dag = tapwater.per_dag(delen, tz)
     warm = kosten.warmte_per_dag(standen, maanden, bron)
     begin = min([d for d in (eerste_dag, min(warm, default=None)) if d], default=None)
+    # Het overzicht van de jaren begint bij het eerste jaar met gegevens.
+    if per == "jaar" and begin:
+        van = max(van, date(min(begin.year, tot.year), 1, 1))
+    g = grenzen(van, tot, per, tz)
+    rijen = db.verbruik(g[0], g[-1])
+    uit = reeks(rijen, van, tot, per, tz)
+    uit["eerste"] = None if eerste_dag is None else eerste_dag.isoformat()
     if bron and (eerste_dag is None or min(bron) < eerste_dag):
         uit["eerste"] = min(bron).isoformat()
     dagen = []
@@ -86,7 +88,7 @@ def rapport(
     )
     # Bij een dag in uren of kwartieren staan de vaste kosten los van de staven.
     uit["dag_vast"] = None
-    if van == tot and per not in ("maand", "dag") and dagen:
+    if van == tot and per not in ("jaar", "maand", "dag") and dagen:
         vast, vermindering = kosten.vast_per_dag(tarieven, van)
         uit["dag_vast"] = {
             "vast": round(vast, 4),
@@ -94,7 +96,7 @@ def rapport(
         }
     uit["warmte"] = (
         kosten.warmte(warm, g, dagen, tarieven, tz, bron, delen_dag)
-        if per in ("maand", "dag")
+        if per in ("jaar", "maand", "dag")
         else None
     )
     # Een losse dag is er alleen met een gekoppelde bron; wat zelf is ingevoerd
@@ -124,4 +126,112 @@ def rapport(
         if van == tot and tarieven
         else []
     )
+    return uit
+
+
+def jaarafrekening(
+    db: Database,
+    begin: date | None,
+    tz: tzinfo,
+    vandaag: date,
+    zon_op: Callable[[float], bool] | None = None,
+) -> dict[str, Any]:
+    """De contractjaren en de afrekening van één ervan."""
+    tarieven = db.tarieven()
+    eerste = db.eerste()
+    eerste_dag = (
+        vandaag if eerste is None else datetime.fromtimestamp(eerste, tz).date()
+    )
+    jaren = [
+        j for j in afrekening.contractjaren(tarieven, vandaag) if j["eind"] > eerste_dag
+    ]
+    uit: dict[str, Any] = {
+        "jaren": [
+            {
+                "begin": j["begin"].isoformat(),
+                "tot": (j["eind"] - timedelta(days=1)).isoformat(),
+                "naam": j["naam"],
+            }
+            for j in jaren
+        ],
+        "rekening": None,
+    }
+    if not jaren:
+        return uit
+    jaar = next(
+        (j for j in jaren if j["begin"] == begin),
+        next((j for j in jaren if j["begin"] <= vandaag < j["eind"]), jaren[-1]),
+    )
+    van, eind = jaar["begin"], jaar["eind"]
+    gemeten = _blokken(db.verbruik(_ts(van, tz), _ts(min(eind, vandaag), tz)))
+    nog, zonder_vergelijking = {}, []
+    if eind > vandaag:
+        bron = _blokken(
+            db.verbruik(
+                _ts(max(van, vandaag) - afrekening.TERUG[-1], tz), _ts(vandaag, tz)
+            )
+        )
+        nog, zonder_vergelijking = afrekening.verwachting(bron, van, eind, vandaag, tz)
+    prijzen = db.marktprijzen(
+        _ts(min(van, vandaag) - afrekening.TERUG[-1], tz), _ts(eind, tz)
+    )
+    bij = afrekening.verwachte_prijzen(nog, tarieven, prijzen, tz)
+    voorschot, bonus = db.afrekening(van.isoformat())
+    rekening = afrekening.rekening(
+        gemeten | nog,
+        van,
+        eind,
+        tarieven,
+        kosten.Markt(prijzen + bij, zon_op),
+        tz,
+        bonus or 0.0,
+    )
+
+    def schrijf(d: date) -> str:
+        return f"{d.day:02d}-{d.month:02d}-{d.year}"
+
+    meldingen = []
+    if gaten := rekening.pop("gaten"):
+        meldingen.append(
+            f"Geen tarief van {afrekening.samenvat(gaten, schrijf)}. "
+            "Vul dat aan bij Tarieven; tot dan is er geen totaal."
+        )
+    if (kwh := rekening.pop("zonder_prijs")) > 1:
+        meldingen.append(f"Voor {kwh:g} kWh is geen beursprijs bekend.")
+    gemeten_dagen = {datetime.fromtimestamp(ts, tz).date() for ts, _ in gemeten}
+    ontbreekt = [
+        d
+        for d in (
+            van + timedelta(days=i) for i in range((min(eind, vandaag) - van).days)
+        )
+        if d not in gemeten_dagen
+    ]
+    if ontbreekt:
+        meldingen.append(
+            f"Geen metingen van {afrekening.samenvat(ontbreekt, schrijf)}; "
+            "dat verbruik zit er niet in."
+        )
+    if zonder_vergelijking:
+        meldingen.append(
+            f"Van {afrekening.samenvat(zonder_vergelijking, schrijf)} is geen "
+            "verbruik van een jaar eerder; daar is niets voor geschat."
+        )
+    if bij:
+        meldingen.append("De beursprijzen van de verwachting zijn geschat.")
+    uit["rekening"] = rekening | {
+        "begin": van.isoformat(),
+        "tot": (eind - timedelta(days=1)).isoformat(),
+        "naam": jaar["naam"],
+        "vandaag": vandaag.isoformat(),
+        "voorschot": voorschot,
+        "bonus": bonus,
+        "meldingen": meldingen,
+        "kwh": {
+            naam: {
+                k: round(sum(w.get(k, 0.0) for w in blokken.values()), 1)
+                for k in ("net_in", "net_uit")
+            }
+            for naam, blokken in (("gemeten", gemeten), ("verwacht", nog))
+        },
+    }
     return uit
