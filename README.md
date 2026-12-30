@@ -93,7 +93,7 @@ Alleen een beheerder kan tarieven en standen wijzigen.
 Het tabblad **Jaarafrekening** laat per contractjaar zien wat je voor stroom betaalt: afname, teruglevering, salderen, vaste kosten en de vermindering energiebelasting. Vul je voorschot per maand in en je ziet of je ongeveer geld terugkrijgt of moet bijbetalen.
 
 - **Contractjaar:** loopt van het begin van het contract tot een jaar later, of tot het laatste tarief van dat contract eindigt. Wijzigt de prijs tijdens het contract, vul dan bij elke periode dezelfde begindatum in.
-- **Lopend jaar:** wat nog moet komen is geschat uit je verbruik op dezelfde dagen een jaar eerder. Verbruik je nu anders, bijvoorbeeld door een batterij, dan wijkt de uitkomst af.
+- **Lopend jaar:** telt alleen wat gemeten is, tot en met gisteren, en vergelijkt dat met het voorschot van de volle maanden. Er wordt niets geschat; de stand voorspelt de eindafrekening dus niet.
 - **Onvolledig:** ontbreekt er een tarief, dan is er geen totaal. Ontbreken er metingen, dan staat dat erbij.
 
 Het blijft een benadering: je leverancier rekent met eigen meterstanden.

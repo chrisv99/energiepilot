@@ -432,19 +432,19 @@ class EnergiepilotCard extends HTMLElement {
     const r = d.rekening;
     if (!r) return `<div class="leeg">Nog geen afrekening. Voeg bij <b>Tarieven</b> een stroomtarief toe.</div>`;
     const kort = (t) => datum(t).slice(0, 5);
-    const loopt = r.tot >= r.vandaag, straks = r.begin > r.vandaag;
-    const status = straks ? "Nog niet begonnen: alles is een verwachting" : loopt ? `Lopend jaar: gemeten tot ${datum(r.vandaag)}, daarna een verwachting` : "Afgesloten jaar";
+    const loopt = r.loopt;
+    const status = loopt ? `Lopend jaar, gemeten tot en met ${datum(r.gemeten_tot)}` : "Afgesloten jaar";
     const keuze = `<select data-jaar aria-label="Kies een contractjaar">${d.jaren.map((j) => `<option value="${j.begin}" ${j.begin === r.begin ? "selected" : ""}>${datum(j.begin)} t/m ${datum(j.tot)} · ${veilig(j.naam)}</option>`).join("")}</select>`;
-    const voorschot = r.voorschot === null ? null : r.voorschot * r.maanden;
+    const voorschot = r.voorschot === null || !r.maanden ? null : r.voorschot * r.maanden;
     const verschil = voorschot === null || r.totaal === null ? null : voorschot - r.totaal;
     const tegel = (naam, waarde, onder, kleur) => `<article><div class="klein">${naam}</div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div><small>${onder}</small></article>`;
     const veld = (naam, label, waarde) => `<article><label class="klein">${label}<input data-afr="${naam}" inputmode="decimal" value="${waarde === null ? "" : String(waarde).replace(".", ",")}" ${this._hass.user?.is_admin === false ? "disabled" : ""}></label></article>`;
     const tegels = [
-      tegel(loopt ? "Verwacht jaarbedrag" : "Jaarbedrag", r.totaal === null ? "–" : euro(r.totaal), "alleen stroom"),
+      tegel(loopt ? "Tot nu toe" : "Jaarbedrag", r.totaal === null ? "–" : euro(r.totaal), "alleen stroom"),
       veld("voorschot", "Voorschot per maand (€)", r.voorschot),
       veld("bonus", "Eenmalige bonus (€)", r.bonus),
-      verschil === null ? tegel("Terug of bijbetalen", "–", r.voorschot === null ? "vul je voorschot in" : "geen totaal")
-        : tegel(loopt ? (verschil >= 0 ? "Verwacht terug te krijgen" : "Verwacht bij te betalen") : verschil >= 0 ? "Terug te krijgen" : "Bij te betalen", euro(Math.abs(verschil)), `${r.maanden} × ${euro(r.voorschot)} voorschot`, verschil >= 0 ? KLEUR.opbrengst : KLEUR.verlies),
+      verschil === null ? tegel(loopt ? "Stand tot nu toe" : "Terug of bijbetalen", "–", r.voorschot === null ? "vul je voorschot in" : !r.maanden ? "nog geen volle maand" : "geen totaal")
+        : tegel(loopt ? "Stand tot nu toe" : verschil >= 0 ? "Terug te krijgen" : "Bij te betalen", euro(Math.abs(verschil)), `${loopt ? (verschil >= 0 ? "te veel betaald · " : "te weinig betaald · ") : ""}${r.maanden} × ${euro(r.voorschot)} voorschot`, verschil >= 0 ? KLEUR.opbrengst : KLEUR.verlies),
     ].join("");
     const toelichting = (x) => x.kwh !== undefined ? `${getal(x.kwh, 0)} kWh × ${euro(x.prijs, 5)}`
       : x.per_maand !== undefined ? `${x.dagen} dagen, ${euro(x.per_maand)} per maand` : x.dagen !== undefined ? `${x.dagen} dagen` : "";
@@ -456,16 +456,14 @@ class EnergiepilotCard extends HTMLElement {
       }
       rijen += `<tr><td>${veilig(x.naam)}</td><td data-k="">${toelichting(x)}</td><td>${euro(x.bedrag)}</td></tr>`;
     }
-    const { gemeten: g, verwacht: v } = r.kwh;
-    const stroom = (w) => `${getal(w.net_in, 0)} kWh van het net, ${getal(w.net_uit, 0)} kWh teruggeleverd`;
     return `<div class="balk">${keuze}</div>
-      <p class="klein">${status}${straks ? "" : ` · gemeten: ${stroom(g)}`}${loopt ? ` · nog verwacht: ${stroom(v)}` : ""}</p>
+      <p class="klein">${status}: ${getal(r.kwh.net_in, 0)} kWh van het net, ${getal(r.kwh.net_uit, 0)} kWh teruggeleverd</p>
       ${r.meldingen.map((m) => `<p class="melding"><ha-icon icon="mdi:alert-outline"></ha-icon>${veilig(m)}</p>`).join("")}
       ${this._melding ? `<p class="fout">${veilig(this._melding)}</p>` : ""}
       <section>${tegels}</section>
-      <figure><figcaption>Afrekening ${kort(r.begin)} t/m ${kort(r.tot)}</figcaption><div class="schuif"><table class="stapel nota"><tbody>${rijen}
+      <figure><figcaption>Afrekening ${kort(r.begin)} t/m ${kort(r.gemeten_tot)}</figcaption><div class="schuif"><table class="stapel nota"><tbody>${rijen}
         <tr class="som"><td>Totaal stroom</td><td></td><td>${r.totaal === null ? "–" : euro(r.totaal)}</td></tr></tbody></table></div></figure>
-      <p class="klein">Een benadering: je leverancier rekent met eigen meterstanden en kan anders afronden.${loopt ? " De verwachting komt uit je verbruik op dezelfde dagen een jaar eerder, tegen de ingevulde tarieven. Verbruik je nu anders, bijvoorbeeld door een batterij, dan wijkt die af." : ""}</p>`;
+      <p class="klein">Een benadering: je leverancier rekent met eigen meterstanden en kan anders afronden.${loopt ? " De stand tot nu toe voorspelt de eindafrekening niet: de rest van het jaar, zoals de winter, telt nog niet mee." : ""}</p>`;
   }
 
   async _beheer(vraag) {

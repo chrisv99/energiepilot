@@ -163,26 +163,18 @@ def jaarafrekening(
         next((j for j in jaren if j["begin"] <= vandaag < j["eind"]), jaren[-1]),
     )
     van, eind = jaar["begin"], jaar["eind"]
-    gemeten = _blokken(db.verbruik(_ts(van, tz), _ts(min(eind, vandaag), tz)))
-    nog, zonder_vergelijking = {}, []
-    if eind > vandaag:
-        bron = _blokken(
-            db.verbruik(
-                _ts(max(van, vandaag) - afrekening.TERUG[-1], tz), _ts(vandaag, tz)
-            )
-        )
-        nog, zonder_vergelijking = afrekening.verwachting(bron, van, eind, vandaag, tz)
-    prijzen = db.marktprijzen(
-        _ts(min(van, vandaag) - afrekening.TERUG[-1], tz), _ts(eind, tz)
-    )
-    bij = afrekening.verwachte_prijzen(nog, tarieven, prijzen, tz)
+    # Een lopend jaar telt tot en met gisteren.
+    loopt = eind > vandaag
+    tot = min(eind, vandaag)
+    gemeten = _blokken(db.verbruik(_ts(van, tz), _ts(tot, tz)))
+    prijzen = db.marktprijzen(_ts(van, tz), _ts(tot, tz))
     voorschot, bonus = db.afrekening(van.isoformat())
     rekening = afrekening.rekening(
-        gemeten | nog,
+        gemeten,
         van,
-        eind,
+        tot,
         tarieven,
-        kosten.Markt(prijzen + bij, zon_op),
+        kosten.Markt(prijzen, zon_op),
         tz,
         bonus or 0.0,
     )
@@ -201,9 +193,7 @@ def jaarafrekening(
     gemeten_dagen = {datetime.fromtimestamp(ts, tz).date() for ts, _ in gemeten}
     ontbreekt = [
         d
-        for d in (
-            van + timedelta(days=i) for i in range((min(eind, vandaag) - van).days)
-        )
+        for d in (van + timedelta(days=i) for i in range((tot - van).days))
         if d not in gemeten_dagen
     ]
     if ontbreekt:
@@ -211,27 +201,22 @@ def jaarafrekening(
             f"Geen metingen van {afrekening.samenvat(ontbreekt, schrijf)}; "
             "dat verbruik zit er niet in."
         )
-    if zonder_vergelijking:
-        meldingen.append(
-            f"Van {afrekening.samenvat(zonder_vergelijking, schrijf)} is geen "
-            "verbruik van een jaar eerder; daar is niets voor geschat."
-        )
-    if bij:
-        meldingen.append("De beursprijzen van de verwachting zijn geschat.")
     uit["rekening"] = rekening | {
         "begin": van.isoformat(),
         "tot": (eind - timedelta(days=1)).isoformat(),
         "naam": jaar["naam"],
-        "vandaag": vandaag.isoformat(),
+        "loopt": loopt,
+        "gemeten_tot": (tot - timedelta(days=1)).isoformat(),
+        # Het voorschot over dezelfde tijd: bij een lopend jaar de volle maanden.
+        "maanden": afrekening.hele_maanden(van, vandaag)
+        if loopt
+        else max(1, round((eind - van).days / kosten.DAGEN_PER_MAAND)),
         "voorschot": voorschot,
         "bonus": bonus,
         "meldingen": meldingen,
         "kwh": {
-            naam: {
-                k: round(sum(w.get(k, 0.0) for w in blokken.values()), 1)
-                for k in ("net_in", "net_uit")
-            }
-            for naam, blokken in (("gemeten", gemeten), ("verwacht", nog))
+            k: round(sum(w.get(k, 0.0) for w in gemeten.values()), 1)
+            for k in ("net_in", "net_uit")
         },
     }
     return uit

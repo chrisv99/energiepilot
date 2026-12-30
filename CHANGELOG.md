@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 (30 december 2026)
+
+- Jaarafrekening zonder verwachting: een lopend contractjaar telt alleen wat gemeten is, tot en met gisteren, met het voorschot van de volle maanden. Een contract dat nog niet loopt staat er niet bij
+
 ## 0.10.0 (30 december 2026)
 
 - Overzicht **Jaren**: verbruik en kosten van maximaal tien jaar naast elkaar

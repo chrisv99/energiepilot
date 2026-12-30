@@ -1,23 +1,19 @@
 """De jaarafrekening van stroom per contractjaar, zoals de leverancier die maakt.
 
-Wat nog moet komen is geschat uit dezelfde dagen een of twee jaar eerder.
+Alleen wat gemeten is: een lopend jaar telt tot en met gisteren, er wordt niets
+geschat.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
 from . import kosten
 
 # Korter dan dit is geen eigen afrekening; dat hoort bij het jaar ernaast.
 KORT = timedelta(days=15)
-# Zo ver vooruit is een contract te bekijken.
-VOORUIT = timedelta(days=366)
-# Weken terug, zodat een werkdag op een werkdag valt.
-TERUG = (timedelta(days=364), timedelta(days=728))
-
 Blokken = dict[tuple[int, int], dict[str, float]]
 
 
@@ -64,7 +60,7 @@ def contractjaren(tarieven: list[dict], vandaag: date) -> list[dict[str, Any]]:
         if len(grens) > 2 and grens[-1] - grens[-2] < KORT:
             del grens[-2]
         for begin, eind in zip(grens, grens[1:], strict=False):
-            if begin <= vandaag + VOORUIT:
+            if begin < vandaag:
                 naam = next(
                     t["naam"]
                     for t in keten
@@ -78,71 +74,10 @@ def _dagen(begin: date, eind: date) -> list[date]:
     return [begin + timedelta(days=i) for i in range((eind - begin).days)]
 
 
-def _ts(d: date, klok: time, tz: tzinfo) -> int:
-    return int(datetime.combine(d, klok, tz).timestamp())
-
-
-def verwachting(
-    bron: Blokken, begin: date, eind: date, vandaag: date, tz: tzinfo
-) -> tuple[Blokken, list[date]]:
-    """Blokken voor de dagen vanaf vandaag, en de dagen zonder vergelijking."""
-    per_dag: dict[date, list] = {}
-    for (ts, duur), w in bron.items():
-        t = datetime.fromtimestamp(ts, tz)
-        if t.date() < vandaag:
-            per_dag.setdefault(t.date(), []).append((t.time(), duur, w))
-    uit: Blokken = {}
-    zonder = []
-    for d in _dagen(max(begin, vandaag), eind):
-        rijen = next((per_dag[d - x] for x in TERUG if d - x in per_dag), None)
-        if rijen is None:
-            zonder.append(d)
-            continue
-        for klok, duur, w in rijen:
-            som = uit.setdefault((_ts(d, klok, tz), duur), {})
-            for k, v in w.items():
-                som[k] = som.get(k, 0.0) + v
-    return uit, zonder
-
-
-def verwachte_prijzen(
-    blokken: Blokken,
-    tarieven: list[dict],
-    prijzen: list[tuple[int, int, float]],
-    tz: tzinfo,
-) -> list[tuple[int, int, float]]:
-    """Beursprijzen voor kwartieren die nog niet bekend zijn, bij dynamisch.
-
-    Dezelfde tijd een of twee jaar eerder; anders het gemiddelde van dat uur.
-    """
-    markt = kosten.Markt(prijzen)
-    uren: dict[int, list[float]] = {}
-    for ts, _, p in prijzen:
-        uren.setdefault(datetime.fromtimestamp(ts, tz).hour, []).append(p)
-    uit = []
-    for ts, duur in sorted(blokken):
-        t = datetime.fromtimestamp(ts, tz)
-        g = kosten.tarief_op(tarieven, "stroom", t.date())
-        if not g or g["vorm"] != "dynamisch":
-            continue
-        for q in range(ts, ts + duur, 900):
-            if markt.op(q) is not None:
-                continue
-            tijd = datetime.fromtimestamp(q, tz)
-            p = next(
-                (
-                    x
-                    for terug in TERUG
-                    if (x := markt.op(_ts(tijd.date() - terug, tijd.time(), tz)))
-                    is not None
-                ),
-                None,
-            )
-            if p is None and (rij := uren.get(tijd.hour)):
-                p = sum(rij) / len(rij)
-            if p is not None:
-                uit.append((q, 900, p))
-    return uit
+def hele_maanden(begin: date, tot: date) -> int:
+    """Aantal volle maanden van `begin` tot `tot`."""
+    n = (tot.year - begin.year) * 12 + tot.month - begin.month
+    return max(0, n - (tot.day < begin.day))
 
 
 def _naam(tarief: str) -> str:
@@ -297,7 +232,6 @@ def rekening(
         "totaal": round(sum(r["bedrag"] for r in regels), 2) if compleet else None,
         "gaten": gaten,
         "zonder_prijs": round(zonder_prijs, 1),
-        "maanden": max(1, round((eind - begin).days / kosten.DAGEN_PER_MAAND)),
         "periodes": [
             {"naam": stroom[i]["naam"], "dagen": int(dagen)}
             for i, (dagen, *_) in sorted(vast.items())
