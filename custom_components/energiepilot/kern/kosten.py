@@ -12,6 +12,8 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import cache
 from typing import Any
 
+from .tapwater import Deel
+
 SOORTEN = ("stroom", "warmte")
 STROOM_TARIEVEN = ("vast", "dubbel", "blokken", "dynamisch")
 BLOKDAGEN = ("alle", "week", "weekend", "weekend_feest")
@@ -642,9 +644,11 @@ def warmte(
     tarieven: list[dict],
     tz: tzinfo,
     bron: dict[date, Brondag] | None = None,
+    splitsing: dict[date, Deel] | None = None,
 ) -> list[dict[str, Any] | None]:
     """Kosten van de bron zelf gaan voor; anders geldt het ingevulde tarief."""
     bron = bron or {}
+    splitsing = splitsing or {}
     uit = [
         {
             "gj": 0.0,
@@ -653,6 +657,7 @@ def warmte(
             "geschat": False,
             "bron": False,
             "er": False,
+            "deel": None,
         }
         for _ in grenzen[:-1]
     ]
@@ -669,10 +674,20 @@ def warmte(
             v["gj"] += gj
             v["geschat"] |= geschat
             v["bron"] |= b is not None
+            euro = 0.0
             if b and b.kosten is not None:
-                v["verbruik"] += b.kosten
+                euro = b.kosten
             elif g:
-                v["verbruik"] += gj * g["prijs_per_gj"]
+                euro = gj * g["prijs_per_gj"]
+            v["verbruik"] += euro
+            if b and (s := splitsing.get(d)):
+                deel = v["deel"] = v["deel"] or [0.0, 0.0, 0.0, 0.0, False]
+                prijs = euro / gj if gj > 0 else 0.0
+                deel[0] += s.tapwater
+                deel[1] += s.tapwater * prijs
+                deel[2] += s.verwarming
+                deel[3] += s.verwarming * prijs
+                deel[4] |= s.geschat
         if b and b.vast is not None:
             v["vast"] += b.vast
         elif g:
@@ -688,9 +703,27 @@ def warmte(
             "totaal": round(v["verbruik"] + v["vast"], 4),
             "geschat": v["geschat"],
             "bron": v["bron"],
+            "splitsing": _splitsing(v),
         }
         for v in uit
     ]
+
+
+def _splitsing(v: dict[str, Any]) -> dict[str, Any] | None:
+    """Tapwater, verwarming en wat niet te splitsen was; samen het verbruik."""
+    if v["deel"] is None:
+        return None
+    tap, tap_euro, warm, warm_euro, geschat = v["deel"]
+
+    def post(gj: float, euro: float) -> dict[str, float]:
+        return {"gj": round(max(0.0, gj), 4), "kosten": round(euro, 4)}
+
+    return {
+        "tapwater": post(tap, tap_euro),
+        "verwarming": post(warm, warm_euro),
+        "rest": post(v["gj"] - tap - warm, v["verbruik"] - tap_euro - warm_euro),
+        "geschat": geschat,
+    }
 
 
 def controleer_warmte(

@@ -11,6 +11,7 @@ from homeassistant.components.recorder.models import (
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 import pytest
 
+from custom_components.energiepilot.thermostaat import async_volg
 from custom_components.energiepilot.warmtebron import async_haal
 from tests.integratie.conftest import T0
 
@@ -105,3 +106,59 @@ async def test_elk_uur_bijgewerkt(huis, hass) -> None:
     huis.zet_alles()
     await huis.tik()
     assert db.warmtebron()["gj"] == pytest.approx(0.75)
+
+
+async def test_thermostaat(huis, hass, hass_ws_client) -> None:
+    await huis.start()
+    db = huis.dienst.db
+    zet(hass, {-i: 0.01 for i in range(1, 49)} | {0: 0.012, 1: 0.01})
+    ws = await hass_ws_client(hass)
+
+    async def stuur(**m):
+        await ws.send_json_auto_id(m)
+        return await ws.receive_json()
+
+    def thermostaat(stand, actie):
+        hass.states.async_set("climate.woonkamer", stand, {"hvac_action": actie})
+
+    r = await stuur(type="energiepilot/warmte_koppel", bron=BRON)
+    assert r["result"]["koppeling"]["thermostaat"] == {"entiteit": None, "naam": None}
+    fout = await stuur(type="energiepilot/thermostaat", entiteit="climate.weg")
+    assert fout["error"]["code"] == "ongeldig"
+    dag = {"van": T0.date().isoformat(), "tot": T0.date().isoformat()}
+    r = (await stuur(type="energiepilot/reeks", per="dag", **dag))["result"]
+    assert r["warmte"][0]["splitsing"] is None
+
+    thermostaat("heat", "idle")
+    r = await stuur(type="energiepilot/thermostaat", entiteit="climate.woonkamer")
+    assert r["result"]["koppeling"]["thermostaat"]["entiteit"] == "climate.woonkamer"
+
+    async def om(minuten) -> None:
+        huis.nu = T0 + timedelta(minutes=minuten)
+        huis.freezer.move_to(huis.nu)
+
+    await om(20)
+    thermostaat("heat", "heating")
+    await om(45)
+    thermostaat("off", "idle")
+    await om(70)
+    thermostaat("unavailable", None)
+    await get_instance(hass).async_block_till_done()
+    await om(130)
+    await async_volg(hass, db)
+    uren, t0 = db.stook_uren(), int(T0.timestamp())
+    assert uren[t0] == pytest.approx((3600, 1500), abs=1)
+    assert uren[t0 + 3600][0] == pytest.approx(600, abs=1)
+
+    # Een andere naam in Home Assistant loopt gewoon door; geen thermostaat ook.
+    await hass.async_add_executor_job(
+        db.hernoem_warmte, "climate.woonkamer", "climate.nieuw"
+    )
+    assert db.thermostaat()["entiteit"] == "climate.nieuw"
+    db.kies_thermostaat(None)
+    assert db.stook_uren() == {}
+    db.kies_thermostaat("climate.nieuw", "Nieuw", 0)
+    assert len(db.stook_uren()) == 2
+    # Een andere thermostaat: de recente uren worden opnieuw gelezen.
+    db.kies_thermostaat("climate.ander", "Ander", 0)
+    assert db.stook_uren() == {}

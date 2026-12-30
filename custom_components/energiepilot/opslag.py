@@ -27,7 +27,7 @@ from .kern.meten import KWARTIER_S, UUR_S, Blok
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSIE = 4
+VERSIE = 5
 KOPIEEN = 4
 STAND_DAGEN = 60
 TERUG_S = 2 * UUR_S  # zo ver terug kan een verandering begonnen zijn
@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS warmte_bron (id INTEGER PRIMARY KEY CHECK (id = 1),
     bron TEXT NOT NULL, naam TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS warmte_uur (start INTEGER PRIMARY KEY, gj REAL NOT NULL,
     kosten REAL, vast REAL);
+CREATE TABLE IF NOT EXISTS thermostaat (id INTEGER PRIMARY KEY CHECK (id = 1),
+    entiteit TEXT NOT NULL, naam TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stook_uur (start INTEGER PRIMARY KEY,
+    gezien_s REAL NOT NULL, stook_s REAL NOT NULL, entiteit TEXT NOT NULL);
 """
 
 SCHEMA = """
@@ -403,7 +407,16 @@ class Database:
             db.execute(
                 "UPDATE OR IGNORE meter SET bron = ? WHERE bron = ?", (nieuw, oud)
             )
+
+    def hernoem_warmte(self, oud: str, nieuw: str) -> None:
+        with self._transactie() as db:
             db.execute("UPDATE warmte_bron SET bron = ? WHERE bron = ?", (nieuw, oud))
+            db.execute(
+                "UPDATE thermostaat SET entiteit = ? WHERE entiteit = ?", (nieuw, oud)
+            )
+            db.execute(
+                "UPDATE stook_uur SET entiteit = ? WHERE entiteit = ?", (nieuw, oud)
+            )
 
     def staat(self, meter: int) -> Meterstaat:
         with self._slot:
@@ -656,6 +669,54 @@ class Database:
                 (min(uren)[0], max(uren)[0]),
             )
             db.executemany("INSERT INTO warmte_uur VALUES (?, ?, ?, ?)", uren)
+
+    def thermostaat(self) -> dict[str, Any]:
+        with self._slot:
+            t = self.db.execute("SELECT entiteit, naam FROM thermostaat").fetchone()
+            laatste = self.db.execute("SELECT max(start) FROM stook_uur").fetchone()[0]
+        return {
+            "entiteit": t[0] if t else None,
+            "naam": t[1] if t else None,
+            "laatste": laatste,
+        }
+
+    def kies_thermostaat(
+        self, entiteit: str | None, naam: str = "", vanaf: int = 0
+    ) -> None:
+        """Zonder thermostaat wordt er niet gesplitst; bewaarde uren blijven.
+
+        Bij een andere thermostaat vervallen de uren sinds `vanaf`: die worden
+        opnieuw gelezen, zodat een verkeerde keuze te herstellen is.
+        """
+        with self._transactie() as db:
+            db.execute("DELETE FROM thermostaat")
+            if entiteit:
+                db.execute("INSERT INTO thermostaat VALUES (1, ?, ?)", (entiteit, naam))
+                db.execute(
+                    "DELETE FROM stook_uur WHERE entiteit <> ? AND start >= ?",
+                    (entiteit, vanaf),
+                )
+
+    def stook_uren(self) -> dict[int, tuple[float, float]]:
+        """Leeg als er geen thermostaat gekozen is."""
+        with self._slot:
+            rijen = self.db.execute(
+                "SELECT start, gezien_s, stook_s FROM stook_uur "
+                "WHERE EXISTS (SELECT 1 FROM thermostaat)"
+            ).fetchall()
+        return {start: (gezien, stook) for start, gezien, stook in rijen}
+
+    def zet_stook_uren(
+        self, entiteit: str, uren: dict[int, tuple[float, float]]
+    ) -> None:
+        with self._transactie() as db:
+            nu = db.execute("SELECT entiteit FROM thermostaat").fetchone()
+            if not nu or nu[0] != entiteit:  # ondertussen gewisseld
+                return
+            db.executemany(
+                "INSERT OR REPLACE INTO stook_uur VALUES (?, ?, ?, ?)",
+                [(start, *w, entiteit) for start, w in uren.items()],
+            )
 
     def marktprijzen(self, van: int, tot: int) -> list[tuple[int, int, float]]:
         with self._slot:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0 (30 december 2026)
+
+- Stadsverwarming splitsen in verwarming en tapwater. Optioneel: kies op het tabblad **Meterstanden** de thermostaat van de stadsverwarming
+- Verwarmen beide tegelijk, dan schat Energiepilot de verdeling uit de verwarmtijd en het verbruik van je andere stookuren
+
 ## 0.7.0 (30 december 2026)
 
 - Stadsverwarming koppelen: verbruik en kosten automatisch overnemen, bijvoorbeeld uit de integratie [Eneco](https://github.com/frankwiersma/ha-eneco). Koppelen gaat op het tabblad **Meterstanden**

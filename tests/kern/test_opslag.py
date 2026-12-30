@@ -187,7 +187,7 @@ def test_warmtebron(tmp_path) -> None:
         (3, 1.0),
         (4, 1.0),
     ]
-    d.hernoem_bron("eneco:a", "eneco:b")
+    d.hernoem_warmte("eneco:a", "eneco:b")
     assert d.warmtebron()["bron"] == "eneco:b" and d.warmtebron()["gj"] == 6.0
     d.koppel_warmte(None)
     assert d.warmtebron()["aantal"] == 4

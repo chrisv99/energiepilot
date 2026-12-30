@@ -102,6 +102,17 @@ verbruik en kosten van de stadsverwarming niet zelf in te voeren.
 - Ontkoppelen laat de overgenomen gegevens staan.
 - Andere statistieken in GJ zijn ook te koppelen. De kosten volgen dan uit je eigen tarief.
 
+#### Verwarming en tapwater splitsen
+
+Optioneel. Kies op het tabblad **Meterstanden** bij de koppeling
+**Thermostaat kiezen** en selecteer de thermostaat die de stadsverwarming
+aanstuurt. Hij moet in Home Assistant melden wanneer hij verwarmt (`hvac_action`).
+
+- Verwarmt de thermostaat niet, dan telt alle warmte als tapwater.
+- Verwarmt hij wel, dan gaat het normale verbruik voor die verwarmtijd eraf; de rest is tapwater. Wat normaal is, leert Energiepilot uit je eigen stookuren; tot er zes zijn, rekent het met 0,052 GJ per uur verwarmen. Dit deel is een schatting.
+- Splitsen kan zover Home Assistant de thermostaat nog kent, standaard 10 dagen terug. Daarna bewaart Energiepilot de verwarmtijd zelf. Oudere warmte heet *niet gesplitst*.
+- Kies *Geen* om niet te splitsen.
+
 ## Gegevens
 
 - Alles staat in `/config/energiepilot/energiepilot.db` (SQLite) en gaat mee in de back-up van Home Assistant.

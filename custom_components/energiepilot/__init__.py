@@ -42,6 +42,7 @@ from .const import (
 from .historie import async_neem_over as neem_historie_over
 from .meetdienst import Meetdienst, Meter
 from .opslag import Database, Gesloten, TeNieuw
+from .thermostaat import async_volg as volg_thermostaat
 from .warmtebron import async_haal as haal_warmte
 
 _LOGGER = logging.getLogger(__name__)
@@ -164,6 +165,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
         except Exception:
             # Het meten gaat door; het volgende uur opnieuw.
             _LOGGER.exception("Stadsverwarming overnemen is mislukt")
+        try:
+            await volg_thermostaat(hass, db)
+        except Gesloten:
+            raise
+        except Exception:
+            _LOGGER.exception("Verwarmtijd van de thermostaat lezen is mislukt")
 
     async def kijk_terug(nu: datetime) -> None:
         # Eén keer per dag alles, voor uren die pas veel later zijn aangevuld.
@@ -223,6 +230,12 @@ def _volg_hernoemen(hass: HomeAssistant, entry: ConfigEntry, db: Database) -> No
             if isinstance(x, list):
                 return [om(y) for y in x]
             return nieuw if x == oud else x
+
+        # Bron of thermostaat van de stadsverwarming staat alleen in de database.
+        try:
+            await hass.async_add_executor_job(db.hernoem_warmte, oud, nieuw)
+        except Gesloten:
+            return
 
         data = {k: om(v) for k, v in entry.data.items()}
         subs = [s for s in entry.subentries.values() if s.data["entiteit"] == oud]

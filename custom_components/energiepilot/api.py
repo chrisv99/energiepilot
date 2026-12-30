@@ -22,6 +22,11 @@ from .kern.kosten import Fout, controleer_tarief, controleer_warmte
 from .kern.reeks import PER, TeVeel
 from .opslag import Database, Gesloten
 from .rapport import rapport
+from .thermostaat import (
+    TERUG,
+    async_volg,
+    is_thermostaat,
+)
 from .warmtebron import async_bronnen, async_haal
 
 MAP = Path(__file__).parent
@@ -81,6 +86,9 @@ def _beheer(db: Database) -> dict[str, Any]:
     for k in ("eerste", "laatste"):
         if koppeling[k] is not None:
             koppeling[k] = datetime.fromtimestamp(koppeling[k], tz).isoformat()
+    koppeling["thermostaat"] = {
+        k: v for k, v in db.thermostaat().items() if k != "laatste"
+    }
     return {
         "koppeling": koppeling,
         "tarieven": db.tarieven(),
@@ -204,6 +212,39 @@ async def ws_warmte_koppel(hass, connection, msg) -> None:
     await _antwoord(hass, connection, msg, _beheer)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/thermostaat",
+        vol.Required("entiteit"): vol.Any(None, str),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_thermostaat(hass, connection, msg) -> None:
+    """Kies de thermostaat voor de splitsing in verwarming en tapwater, of geen."""
+    if (db := _db(hass, connection, msg)) is None:
+        return
+    entiteit, naam = msg["entiteit"], ""
+    if entiteit:
+        if not is_thermostaat(hass, entiteit):
+            connection.send_error(
+                msg["id"], "ongeldig", "Deze thermostaat bestaat niet"
+            )
+            return
+        naam = hass.states.get(entiteit).name
+    try:
+        await hass.async_add_executor_job(
+            db.kies_thermostaat,
+            entiteit,
+            naam,
+            int((dt_util.utcnow() - TERUG).timestamp()),
+        )
+        await async_volg(hass, db)
+    except Gesloten:  # laadt net opnieuw; _antwoord meldt dat
+        pass
+    await _antwoord(hass, connection, msg, _beheer)
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/dashboard"})
 @websocket_api.async_response
 async def ws_dashboard(
@@ -225,6 +266,7 @@ def async_registreer_opdrachten(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_warmte_zet)
     websocket_api.async_register_command(hass, ws_warmte_bronnen)
     websocket_api.async_register_command(hass, ws_warmte_koppel)
+    websocket_api.async_register_command(hass, ws_thermostaat)
     websocket_api.async_register_command(hass, ws_dashboard)
 
 

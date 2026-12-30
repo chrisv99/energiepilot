@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from .kern import kosten
+from .kern import kosten, tapwater
 from .kern.reeks import grenzen, reeks, sleutel
 from .opslag import Database
 
@@ -55,6 +55,8 @@ def rapport(
     standen, maanden = db.warmte()
     uren = db.warmte_uren()
     bron = kosten.warmte_van_bron(uren, tz)
+    delen = tapwater.splits(((ts, gj) for ts, gj, *_ in uren), db.stook_uren(), tz)
+    delen_dag = tapwater.per_dag(delen, tz)
     warm = kosten.warmte_per_dag(standen, maanden, bron)
     begin = min([d for d in (eerste_dag, min(warm, default=None)) if d], default=None)
     if bron and (eerste_dag is None or min(bron) < eerste_dag):
@@ -84,7 +86,7 @@ def rapport(
             "vermindering": round(vermindering, 4),
         }
     uit["warmte"] = (
-        kosten.warmte(warm, g, dagen, tarieven, tz, bron)
+        kosten.warmte(warm, g, dagen, tarieven, tz, bron, delen_dag)
         if per in ("maand", "dag")
         else None
     )
@@ -93,7 +95,7 @@ def rapport(
     uit["warmte_dag"], uit["warmte_uren"] = None, []
     if van == tot and (b := bron.get(van)):
         uit["warmte_dag"] = kosten.warmte(
-            warm, [g[0], g[-1]], [van], tarieven, tz, bron
+            warm, [g[0], g[-1]], [van], tarieven, tz, bron, delen_dag
         )[0]
         # Eén regel is een dagtotaal: Eneco heeft van vroeger geen uren.
         if b.uren > 1:
@@ -104,6 +106,8 @@ def rapport(
                     "kosten": None
                     if euro is None or b.kosten is None
                     else round(euro, 4),
+                    "tapwater": round(delen[ts].tapwater, 4) if ts in delen else None,
+                    "geschat": ts in delen and delen[ts].geschat,
                 }
                 for ts, gj, euro, _ in uren
                 if g[0] <= ts < g[-1]

@@ -21,6 +21,8 @@ const KLEUR = {
   opbrengst: "var(--success-color, #43a047)",
   verlies: "var(--error-color, #db4437)",
   warmte: "#d85a30",
+  tapwater: "#EF9F27",
+  rest: "#b58d7f",
   gj: "#378ADD",
   vast: "#888780",
   prijs: "var(--primary-color)",
@@ -33,6 +35,18 @@ const TEGEL = {
   zon: "#EF9F27",
   laden: "#378ADD",
   ontladen: "var(--green-color, #4caf50)",
+};
+// Warmte met een gekozen thermostaat: [sleutel, tekst, kleur, icoon].
+const WARMTEDELEN = [
+  ["verwarming", "Verwarming", KLEUR.warmte, "mdi:radiator"],
+  ["tapwater", "Tapwater", KLEUR.tapwater, "mdi:water-boiler"],
+  ["rest", "Warmte, niet gesplitst", KLEUR.rest, "mdi:help-circle-outline"],
+];
+// Eén uur: de kosten volgen de verdeling van de GJ.
+const uurSplitsing = (u) => {
+  if (u.tapwater == null) return null;
+  const deel = (gj) => ({ gj, kosten: u.gj > 0 ? ((u.kosten || 0) * gj) / u.gj : 0 });
+  return { verwarming: deel(Math.max(0, u.gj - u.tapwater)), tapwater: deel(u.tapwater), rest: { gj: 0, kosten: 0 } };
 };
 // Velden van de formulieren: [naam, label, soort].
 const STROOM = {
@@ -327,6 +341,7 @@ class EnergiepilotCard extends HTMLElement {
       return wie === "overzicht" ? this._laad() : this._beheer({ type: "energiepilot/beheer" });
     }
     if (actie === "koppel") return this._koppel();
+    if (actie === "thermostaat") return this._open("thermostaat");
     if (actie === "ontkoppel") {
       if (!confirm("De koppeling stoppen? Wat al is overgenomen, blijft bewaard.")) return;
       return this._beheer({ type: "energiepilot/warmte_koppel", bron: null });
@@ -392,6 +407,7 @@ class EnergiepilotCard extends HTMLElement {
   _open(wat, id, kopie) {
     this._melding = null;
     if (wat === "koppel") this._form = { wat, bron: id };
+    else if (wat === "thermostaat") this._form = { wat, entiteit: this._gegevens.koppeling.thermostaat?.entiteit || "" };
     else if (wat === "stand" || wat === "maand") this._form = { wat, sleutel: "", waarde: "", nieuw: false };
     else {
       const t = this._gegevens.tarieven.find((x) => x.id === id);
@@ -412,6 +428,7 @@ class EnergiepilotCard extends HTMLElement {
       return this._beheer({ type: "energiepilot/tarief_zet", tarief: { id, soort, naam, van, tot: tot || null, gegevens } });
     }
     if (f.wat === "koppel") return this._beheer({ type: "energiepilot/warmte_koppel", bron: f.bron });
+    if (f.wat === "thermostaat") return this._beheer({ type: "energiepilot/thermostaat", entiteit: f.entiteit || null });
     const waarde = Number(String(f.waarde).replace(",", "."));
     if (!f.sleutel || String(f.waarde).trim() === "" || Number.isNaN(waarde)) {
       this._melding = "Vul de datum en de waarde in.";
@@ -509,6 +526,12 @@ class EnergiepilotCard extends HTMLElement {
     if (f?.wat === "koppel")
       form = this._bronnen.length ? this._formulier("Stadsverwarming koppelen", [["bron", "Bron", this._bronnen.map((b) => [b.id, veilig(b.naam)])]], "Koppelen")
         : `<form><figcaption>Stadsverwarming koppelen</figcaption><p class="leeg">Geen bron gevonden. Installeer eerst de integratie Eneco (ha-eneco, via HACS) en log daar in. Daarna kan het even duren voordat de gegevens er zijn.</p><div class="groep">${this._knop("stop", "Sluiten")}</div></form>`;
+    if (f?.wat === "thermostaat") {
+      const alle = Object.entries(this._hass.states || {}).filter(([id]) => id.startsWith("climate."))
+        .map(([id, s]) => [id, veilig(s.attributes?.friendly_name || id)]).sort((a, b) => a[1].localeCompare(b[1]));
+      if (f.entiteit && !alle.some(([id]) => id === f.entiteit)) alle.unshift([f.entiteit, veilig(g.koppeling.thermostaat.naam)]);
+      form = this._formulier("Verwarming en tapwater splitsen", [["entiteit", "Thermostaat van de stadsverwarming", [["", "Geen (niet splitsen)"], ...alle]]]);
+    }
     if (f?.wat === "maand") form = this._formulier("Verbruik van een maand", [["sleutel", "Maand", "maand"], ["waarde", "Verbruik in GJ", "getal"]]);
     const reden = { overloop: "teller overgelopen", inhaal: "stilstand ingehaald", uitschieter: "uitschieter genegeerd", terug: "teller viel terug en herstelde", niveau: "teller op nieuw niveau" };
     const tijd = (t) => new Date(t).toLocaleString("nl-NL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -519,11 +542,13 @@ class EnergiepilotCard extends HTMLElement {
       ${k.bron ? `<p>Gekoppeld aan <b>${veilig(k.naam)}</b></p>` : ""}
       ${k.aantal ? `<p class="klein">${getal(k.gj, 2)} GJ overgenomen, van ${dagVan(k.eerste)} tot en met ${dagVan(k.laatste)}. ${k.met_kosten ? "De kosten komen van de bron." : "De kosten volgen uit je eigen tarief."}</p>`
         : `<p class="leeg">${k.bron ? "Nog geen gegevens ontvangen. Energiepilot kijkt elk uur opnieuw." : "Haal je verbruik en kosten automatisch op, bijvoorbeeld uit de integratie Eneco."}</p>`}
+      ${!k.bron && !k.aantal ? "" : `<div class="kop"><p class="klein">${k.thermostaat?.entiteit ? `Verwarming en tapwater gesplitst met <b>${veilig(k.thermostaat.naam)}</b>` : "Verwarming en tapwater worden niet gesplitst."}</p>
+        ${admin ? `<div class="groep">${this._knop("thermostaat", k.thermostaat?.entiteit ? "Thermostaat wijzigen" : "Thermostaat kiezen")}</div>` : ""}</div>`}
       </figure>`;
-    return `${gekoppeld}${f?.wat === "koppel" ? form : ""}<figure><div class="kop"><figcaption>Zelf ingevoerd</figcaption><div class="groep">${admin ? this._knop("nieuw:stand", "Stand invoeren") + this._knop("nieuw:maand", "Maandverbruik") : ""}</div></div>
+    return `${gekoppeld}${["koppel", "thermostaat"].includes(f?.wat) ? form : ""}<figure><div class="kop"><figcaption>Zelf ingevoerd</figcaption><div class="groep">${admin ? this._knop("nieuw:stand", "Stand invoeren") + this._knop("nieuw:maand", "Maandverbruik") : ""}</div></div>
         ${regels.length ? `<table><tbody>${regels.map(([d, t]) => `<tr><td>${datum(d)}</td><td>${t}</td><td>${admin ? this._knop(`wisw:${d}`, "Wis") : ""}</td></tr>`).join("")}</tbody></table>`
           : `<p class="leeg">Nog niets ingevoerd. ${k.aantal ? "Alleen nodig voor dagen die de koppeling niet heeft." : "Twee meterstanden of een maandverbruik is genoeg om te beginnen."}</p>`}
-      </figure>${f?.wat === "koppel" ? "" : form}
+      </figure>${["koppel", "thermostaat"].includes(f?.wat) ? "" : form}
       <details data-d="afw"><summary>Afwijkingen (${g.afwijkingen.length})</summary><div class="schuif">
         <table><thead><tr><th>Wanneer</th><th>Meter</th><th>Van stand</th><th>Naar stand</th><th>Geteld</th><th>Reden</th></tr></thead><tbody>
         ${g.afwijkingen.map((a) => `<tr><td>${tijd(a.tot)}</td><td>${veilig(a.naam)}</td><td>${getal(a.oud, 1)}</td><td>${getal(a.nieuw, 1)}</td><td>${kwh(a.gebruikt)}</td><td>${reden[a.reden] || veilig(a.reden)}</td></tr>`).join("")}
@@ -626,22 +651,30 @@ class EnergiepilotCard extends HTMLElement {
 
     // Stadsverwarming: kosten als staven (links) en verbruik als lijn (rechts).
     // Per dag en uur alleen met echte waarden; die komen van een gekoppelde bron.
-    const warmte = dag ? (data.warmte_uren || []).map((u) => ({ van: u.van, h: { gj: u.gj, verbruik: u.kosten || 0, vast: 0, totaal: u.kosten || 0 } }))
+    const warmte = dag ? (data.warmte_uren || []).map((u) => ({ van: u.van, h: { gj: u.gj, verbruik: u.kosten || 0, vast: 0, totaal: u.kosten || 0, geschat: u.geschat, splitsing: uurSplitsing(u) } }))
       : this._zicht === "jaar" || warm.some((h) => h.bron) ? blokken : [];
     if (warm.length && warmte.length) {
       const perWarmte = dag ? "uur" : per;
       const metKosten = warmte.some((b) => b.h?.totaal);
       const metVast = warmte.some((b) => b.h?.vast);
+      const gesplitst = warmte.some((b) => b.h?.splitsing);
+      const metRest = gesplitst && warmte.some((b) => b.h?.gj && (!b.h.splitsing || b.h.splitsing.rest.gj >= 0.0005));
+      const cijfer = metKosten ? "kosten" : "gj";
+      const delen = (h) => (!h ? [] : h.splitsing ? WARMTEDELEN.map(([naam, , kleur]) => [h.splitsing[naam][cijfer], kleur])
+        : [[metKosten ? h.verbruik : h.gj, gesplitst ? KLEUR.rest : KLEUR.warmte]]);
+      const splitsregels = (h) => WARMTEDELEN.filter(([naam]) => h.splitsing[naam].gj >= 0.0005)
+        .map(([naam, tekst, kleur]) => rij(tekst, `${getal(h.splitsing[naam].gj, dag ? 3 : 2)} GJ${metKosten ? ` · ${euro(h.splitsing[naam].kosten)}` : ""}`, kleur)).join("");
       uit += figuur("Stadsverwarming", "", this._grafiek({
         eenheid: metKosten ? "€" : "GJ", per: perWarmte, hoog: 200, rechts: metKosten ? { eenheid: "GJ", kleur: KLEUR.gj } : null,
         punten: warmte.map((b) => ({
           van: b.van, geschat: b.h?.geschat, rechts: b.h ? b.h.gj : null,
-          delen: metKosten ? [[b.h?.vast || 0, KLEUR.vast], [b.h?.verbruik || 0, KLEUR.warmte]] : [[b.h?.gj || 0, KLEUR.warmte]],
+          delen: [...(metKosten ? [[b.h?.vast || 0, KLEUR.vast]] : []), ...delen(b.h)],
           popup: () => `<strong>${naamVanBlok(perWarmte, new Date(b.van), true)}</strong>${!b.h ? rij("Verbruik", "geen gegevens") : `${rij("Verbruik", `${getal(b.h.gj, dag ? 3 : 2)} GJ`, metKosten ? KLEUR.gj : "")}
-            ${metKosten ? rij("Verbruikskosten", euro(b.h.verbruik), KLEUR.warmte) : ""}${b.h.vast ? `${rij("Vaste kosten", euro(b.h.vast), KLEUR.vast)}<div class="totaal"><span>Totaal</span><b>${euro(b.h.totaal)}</b></div>` : ""}`}`,
+            ${b.h.splitsing ? splitsregels(b.h) : ""}${metKosten ? rij("Verbruikskosten", euro(b.h.verbruik), b.h.splitsing ? "" : gesplitst ? KLEUR.rest : KLEUR.warmte) : ""}${b.h.vast ? `${rij("Vaste kosten", euro(b.h.vast), KLEUR.vast)}<div class="totaal"><span>Totaal</span><b>${euro(b.h.totaal)}</b></div>` : ""}`}`,
         })),
-      }), (metKosten ? vak(metVast ? "Verbruikskosten" : "Kosten", KLEUR.warmte) + (metVast ? vak("Vaste kosten", KLEUR.vast) : "") + vak("Verbruik in GJ (rechteras)", KLEUR.gj) : "")
-        + (warmte.some((b) => b.h?.geschat) ? `<span><i class="arcering"></i>Deels geschat</span>` : ""));
+      }), (gesplitst ? WARMTEDELEN.filter(([naam]) => naam !== "rest" || metRest).map(([, tekst, kleur]) => vak(tekst, kleur)).join("") : "")
+        + (metKosten ? (gesplitst ? "" : vak(metVast ? "Verbruikskosten" : "Kosten", KLEUR.warmte)) + (metVast ? vak("Vaste kosten", KLEUR.vast) : "") + vak("Verbruik in GJ (rechteras)", KLEUR.gj) : "")
+        + (warmte.some((b) => b.h?.geschat) ? `<span><i class="arcering"></i>${dag && gesplitst ? "Verdeling geschat" : "Deels geschat"}</span>` : ""));
     }
 
     // Wat als 0,00 kWh getoond zou worden, laten we weg.
@@ -663,7 +696,16 @@ class EnergiepilotCard extends HTMLElement {
       if (apparaten.length) rijen += regel("Overig", rest, gemiddeld === null ? null : rest * gemiddeld);
       if (warm.length) {
         const gj = som_van(warm, "gj");
-        rijen += `<tr><td><ha-icon icon="mdi:radiator"></ha-icon>Stadsverwarming</td><td data-k="Verbruik">${getal(gj, 2)} GJ</td><td></td>
+        const regel = (icoon, naam, x, kosten) => `<tr><td><ha-icon icon="${icoon}"></ha-icon>${naam}</td><td data-k="Verbruik">${getal(x, 2)} GJ</td><td data-k="Aandeel">${gj > 0 ? `${getal((100 * x) / gj, 0)}%` : ""}</td>
+          <td data-k="Prijs">${x > 0 ? `${euro(kosten / x)}/GJ` : "–"}</td><td data-k="Kosten">${euro(kosten)}</td></tr>`;
+        if (warm.some((h) => h.splitsing)) {
+          const deel = (naam, wat) => warm.reduce((s, h) => s + (h.splitsing ? h.splitsing[naam][wat] : naam === "rest" ? h[wat === "gj" ? "gj" : "verbruik"] : 0), 0);
+          const geschat = warm.some((h) => h.splitsing?.geschat) ? " (geschat)" : "";
+          for (const [naam, tekst, , icoon] of WARMTEDELEN)
+            if (naam !== "rest" || deel(naam, "gj") >= 0.005) rijen += regel(icoon, `${tekst}${naam === "rest" ? "" : geschat}`, deel(naam, "gj"), deel(naam, "kosten"));
+          const vast = som_van(warm, "vast");
+          if (vast) rijen += `<tr><td><ha-icon icon="mdi:calendar-month"></ha-icon>Warmte, vaste kosten</td><td></td><td></td><td></td><td data-k="Kosten">${euro(vast)}</td></tr>`;
+        } else rijen += `<tr><td><ha-icon icon="mdi:radiator"></ha-icon>Stadsverwarming</td><td data-k="Verbruik">${getal(gj, 2)} GJ</td><td></td>
           <td data-k="Prijs">${gj > 0 ? `${euro(som_van(warm, "verbruik") / gj)}/GJ` : "–"}</td><td data-k="Kosten">${euro(som_van(warm, "totaal"))}</td></tr>`;
       }
       uit += `<figure><figcaption>Apparaten en warmte</figcaption><div class="schuif"><table class="stapel">
