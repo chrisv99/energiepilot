@@ -288,7 +288,12 @@ def prijs_op(
     tarieven: list[dict], markt: Markt, ts: int, duur: int, tz: tzinfo
 ) -> Prijs | None:
     t = datetime.fromtimestamp(ts, tz)
-    g = tarief_op(tarieven, "stroom", t.date())
+    return _prijs(tarief_op(tarieven, "stroom", t.date()), markt, t, ts, duur)
+
+
+def _prijs(
+    g: dict | None, markt: Markt, t: datetime, ts: int, duur: int
+) -> Prijs | None:
     if g is None:
         return None
     vergoeding = g["vergoeding"]
@@ -408,14 +413,17 @@ def saldering(
     """Saldo per tarief over een heel contractjaar, met en zonder batterij."""
     stroom_ = sorted((t for t in tarieven if t["soort"] == "stroom"), key=_van)
     kwh: list[dict[str, float]] = [{}, {}, {}, {}]
+    dag, g = None, None
     for (ts, _), w in sorted(blokken.items()):
         t = datetime.fromtimestamp(ts, tz)
-        iso = t.date().isoformat()
-        # Ontbreekt de prijs van het begin van het contract, dan telt de indeling
-        # van de eerstvolgende periode.
-        g = tarief_op(stroom_, "stroom", t.date()) or next(
-            (x["gegevens"] for x in stroom_ if x["van"] > iso), None
-        )
+        # De blokken staan op volgorde: het tarief hoeft maar één keer per dag.
+        if (d := t.date()) != dag:
+            dag, iso = d, d.isoformat()
+            # Ontbreekt de prijs van het begin van het contract, dan telt de
+            # indeling van de eerstvolgende periode.
+            g = tarief_op(stroom_, "stroom", d) or next(
+                (x["gegevens"] for x in stroom_ if x["van"] > iso), None
+            )
         naam = _vaste_prijs(g, t)[0] if g else "enkel"
         paar = ((w.get("net_in", 0.0), w.get("net_uit", 0.0)), zonder_batterij(w))
         for i, (in_, uit) in enumerate(paar):
@@ -487,17 +495,24 @@ def stroom(
     saldo per tarief, met en zonder batterij.
     """
     uit = [_leeg() for _ in grenzen[:-1]]
+    dag, g = None, None
+    met: dict[str, Saldo] = {}
+    zonder: dict[str, Saldo] = {}
     for (ts, duur), w in sorted(blokken.items()):
         if not grenzen[0] <= ts < grenzen[-1]:
             continue
         v = uit[bisect_right(grenzen, ts) - 1]
-        p = prijs_op(tarieven, markt, ts, duur, tz)
+        t = datetime.fromtimestamp(ts, tz)
+        # De blokken staan op volgorde: tarief en saldo één keer per dag opzoeken.
+        if (d := t.date()) != dag:
+            dag, g = d, tarief_op(tarieven, "stroom", d)
+            jaar = contractjaar(tarieven, d)
+            met, zonder = saldi.get(jaar[0], ({}, {})) if jaar else ({}, {})
+        p = _prijs(g, markt, t, ts, duur)
         net_in, net_uit = w.get("net_in", 0.0), w.get("net_uit", 0.0)
         if p is None:
             v["zonder_prijs"] += net_in + net_uit
             continue
-        jaar = contractjaar(tarieven, datetime.fromtimestamp(ts, tz).date())
-        met, zonder = saldi.get(jaar[0], ({}, {})) if jaar else ({}, {})
         inkoop, terug = bedragen(p, net_in, net_uit, met.get(p.tarief, Saldo()))
         v["bekend"] = True
         v["inkoop"] += inkoop

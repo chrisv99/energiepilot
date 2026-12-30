@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.2 (30 december 2026)
+
+- Jaarafrekening: het betaalde voorschot staat ter info onder het totaal; het telt niet mee in het totaal
+- Jaar en Jaren openen veel sneller: afgesloten jaren worden onthouden in plaats van bij elke klik opnieuw berekend
+
 ## 0.10.1 (30 december 2026)
 
 - Jaarafrekening zonder verwachting: een lopend contractjaar telt alleen wat gemeten is, tot en met gisteren, met het voorschot van de volle maanden. Een contract dat nog niet loopt staat er niet bij

@@ -456,13 +456,15 @@ class EnergiepilotCard extends HTMLElement {
       }
       rijen += `<tr><td>${veilig(x.naam)}</td><td data-k="">${toelichting(x)}</td><td>${euro(x.bedrag)}</td></tr>`;
     }
+    // Alleen ter info: het voorschot telt niet mee in het totaal.
+    const slot = voorschot === null ? "" : `<tr><td>Ter info: betaald voorschot</td><td>${r.maanden} × ${euro(r.voorschot)}</td><td>${euro(voorschot)}</td></tr>`;
     return `<div class="balk">${keuze}</div>
       <p class="klein">${status}: ${getal(r.kwh.net_in, 0)} kWh van het net, ${getal(r.kwh.net_uit, 0)} kWh teruggeleverd</p>
       ${r.meldingen.map((m) => `<p class="melding"><ha-icon icon="mdi:alert-outline"></ha-icon>${veilig(m)}</p>`).join("")}
       ${this._melding ? `<p class="fout">${veilig(this._melding)}</p>` : ""}
       <section>${tegels}</section>
       <figure><figcaption>Afrekening ${kort(r.begin)} t/m ${kort(r.gemeten_tot)}</figcaption><div class="schuif"><table class="stapel nota"><tbody>${rijen}
-        <tr class="som"><td>Totaal stroom</td><td></td><td>${r.totaal === null ? "–" : euro(r.totaal)}</td></tr></tbody></table></div></figure>
+        <tr class="som"><td>Totaal stroom</td><td></td><td>${r.totaal === null ? "–" : euro(r.totaal)}</td></tr>${slot}</tbody></table></div></figure>
       <p class="klein">Een benadering: je leverancier rekent met eigen meterstanden en kan anders afronden.${loopt ? " De stand tot nu toe voorspelt de eindafrekening niet: de rest van het jaar, zoals de winter, telt nog niet mee." : ""}</p>`;
   }
 

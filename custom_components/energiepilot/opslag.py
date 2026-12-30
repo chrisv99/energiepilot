@@ -10,12 +10,13 @@ bestand, dat zo in een back-up kan.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 import json
 import logging
+import math
 from pathlib import Path
 import sqlite3
 import threading
@@ -29,6 +30,7 @@ _LOGGER = logging.getLogger(__name__)
 
 VERSIE = 6
 KOPIEEN = 4
+BEWAAR = 60  # zoveel uitkomsten tegelijk onthouden
 STAND_DAGEN = 60
 TERUG_S = 2 * UUR_S  # zo ver terug kan een verandering begonnen zijn
 GELIJK_KWH = 0.002
@@ -176,6 +178,8 @@ class Database:
         self._slot = threading.RLock()
         self._db: sqlite3.Connection | None = None
         self.hersteld: str | None = None  # naam van de gebruikte kopie, of "leeg"
+        self._bewaard: dict[Any, tuple[Any, float, bool]] = {}
+        self._stand = 0  # telt elke wijziging, zodat `bewaar` niets ouds geeft
 
     # ── openen en sluiten ──
     def open(self) -> None:
@@ -235,7 +239,10 @@ class Database:
                 self._db = None
 
     @contextmanager
-    def _transactie(self) -> Iterator[sqlite3.Connection]:
+    def _transactie(
+        self, vanaf: float = 0, warmte: bool = True
+    ) -> Iterator[sqlite3.Connection]:
+        """`vanaf` en `warmte` zeggen welke gegevens er wijzigen, voor `bewaar`."""
         with self._slot:
             db = self.db
             db.execute("BEGIN IMMEDIATE")
@@ -245,6 +252,42 @@ class Database:
                 db.execute("ROLLBACK")
                 raise
             db.execute("COMMIT")
+            self._stand += 1
+            self._bewaard = {
+                k: v
+                for k, v in self._bewaard.items()
+                if v[1] <= vanaf and not (warmte and v[2])
+            }
+
+    def bewaar[T](
+        self,
+        sleutel: Any,
+        reken: Callable[[], T],
+        tot: float = math.inf,
+        warmte: bool = False,
+    ) -> T:
+        """Uitkomst van `reken`, onthouden tot de gegevens eronder wijzigen.
+
+        Hij hangt af van de stroomgegevens voor `tot` en, met `warmte`, van de
+        warmte. De uitkomst wordt gedeeld: verander er niets in.
+        """
+        with self._slot:
+            if self._db is not None and sleutel in self._bewaard:
+                # Achteraan zetten: wat het langst niet gevraagd is, gaat eerst weg.
+                vak = self._bewaard[sleutel] = self._bewaard.pop(sleutel)
+                return vak[0]
+            stand = self._stand
+        uit = reken()
+        with self._slot:
+            if stand == self._stand:  # niet tijdens het rekenen gewijzigd
+                self._bewaard[sleutel] = (uit, tot, warmte)
+                while len(self._bewaard) > BEWAAR:
+                    del self._bewaard[next(iter(self._bewaard))]
+        return uit
+
+    def is_bewaard(self, sleutel: Any) -> bool:
+        with self._slot:
+            return sleutel in self._bewaard
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -501,7 +544,12 @@ class Database:
         duur: int,
         prijzen: Iterable[tuple[str, int, int, float]] = (),
     ) -> None:
-        with self._transactie() as db:
+        regels, prijzen = list(regels), list(prijzen)
+        vanaf = min(
+            [*(t for r in regels for t in r.blokken), *(p[1] for p in prijzen)],
+            default=math.inf,
+        )
+        with self._transactie(vanaf, warmte=False) as db:
             db.executemany(
                 "INSERT OR REPLACE INTO marktprijs VALUES (?, ?, ?, ?)", prijzen
             )
@@ -518,7 +566,7 @@ class Database:
                 )
 
     def ruim_op(self, nu: float) -> None:
-        with self._transactie() as db:
+        with self._transactie(math.inf, warmte=False) as db:
             db.execute(
                 "DELETE FROM stand WHERE ts < ?", (int(nu) - STAND_DAGEN * 86400,)
             )
@@ -662,7 +710,7 @@ class Database:
         """Vervang de tijd die `uren` beslaat; wat daarbuiten ligt, blijft."""
         if not uren:
             return
-        with self._transactie() as db:
+        with self._transactie(math.inf) as db:
             nu = db.execute("SELECT bron FROM warmte_bron").fetchone()
             if not nu or nu[0] != bron:  # ondertussen ontkoppeld of gewisseld
                 return
@@ -711,7 +759,7 @@ class Database:
     def zet_stook_uren(
         self, entiteit: str, uren: dict[int, tuple[float, float]]
     ) -> None:
-        with self._transactie() as db:
+        with self._transactie(math.inf) as db:
             nu = db.execute("SELECT entiteit FROM thermostaat").fetchone()
             if not nu or nu[0] != entiteit:  # ondertussen gewisseld
                 return
