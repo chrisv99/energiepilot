@@ -24,11 +24,12 @@ from typing import Any
 
 from .kern.controle import Afwijking, Meterstaat
 from .kern.historie import Historie, Reeks
+from .kern.klimaat import Tijden
 from .kern.meten import KWARTIER_S, UUR_S, Blok
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSIE = 6
+VERSIE = 7
 KOPIEEN = 4
 BEWAAR = 60  # zoveel uitkomsten tegelijk onthouden
 STAND_DAGEN = 60
@@ -49,6 +50,11 @@ CREATE TABLE IF NOT EXISTS afrekening (begin TEXT PRIMARY KEY, voorschot REAL,
     bonus REAL);
 CREATE TABLE IF NOT EXISTS stook_uur (start INTEGER PRIMARY KEY,
     gezien_s REAL NOT NULL, stook_s REAL NOT NULL, entiteit TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS klimaat (apparaat TEXT PRIMARY KEY, units TEXT NOT NULL,
+    laatste INTEGER);
+CREATE TABLE IF NOT EXISTS klimaat_tijd (apparaat TEXT NOT NULL, start INTEGER NOT NULL,
+    verwarmen_s REAL NOT NULL, koelen_s REAL NOT NULL, standby_s REAL NOT NULL,
+    PRIMARY KEY (apparaat, start)) WITHOUT ROWID;
 """
 
 SCHEMA = """
@@ -335,6 +341,17 @@ class Database:
             liep = {r[0] for r in db.execute("SELECT id FROM meter WHERE actief = 1")}
             db.execute("UPDATE meter SET actief = 0")
             for m in meters:
+                oud = db.execute(
+                    "SELECT naam FROM meter WHERE rol = :rol AND bron = :bron", m
+                ).fetchone()
+                if m["rol"] == "apparaat" and oud and oud[0] != m["naam"]:
+                    # De bewaarde standen verhuizen mee met de nieuwe naam.
+                    for tabel in ("klimaat", "klimaat_tijd"):
+                        db.execute(
+                            f"UPDATE OR REPLACE {tabel} SET apparaat = ? "
+                            "WHERE apparaat = ?",
+                            (m["naam"], oud[0]),
+                        )
                 db.execute(
                     "INSERT INTO meter (rol, bron, naam, soort, eenheid) "
                     "VALUES (:rol, :bron, :naam, :soort, :eenheid) "
@@ -767,6 +784,62 @@ class Database:
                 "INSERT OR REPLACE INTO stook_uur VALUES (?, ?, ?, ?)",
                 [(start, *w, entiteit) for start, w in uren.items()],
             )
+
+    # ── standen van airco's ──
+    def zet_klimaat(self, keuze: dict[str, list[str]]) -> None:
+        """Per apparaat de binnenunits. Bewaarde standen blijven altijd staan."""
+        nieuw = {naam: json.dumps(sorted(units)) for naam, units in keuze.items()}
+        with self._slot:
+            oud = dict(self.db.execute("SELECT apparaat, units FROM klimaat"))
+        if nieuw == oud:
+            return
+        with self._transactie(warmte=False) as db:
+            for naam in oud.keys() - nieuw.keys():
+                db.execute("DELETE FROM klimaat WHERE apparaat = ?", (naam,))
+            for naam, units in nieuw.items():
+                if oud.get(naam) != units:  # opnieuw lezen zover dat kan
+                    db.execute(
+                        "INSERT OR REPLACE INTO klimaat VALUES (?, ?, NULL)",
+                        (naam, units),
+                    )
+
+    def klimaat(self) -> dict[str, tuple[list[str], int | None]]:
+        """Apparaat → (binnenunits, laatst gelezen kwartier)."""
+        with self._slot:
+            rijen = self.db.execute("SELECT * FROM klimaat").fetchall()
+        return {naam: (json.loads(units), laatste) for naam, units, laatste in rijen}
+
+    def zet_klimaat_tijden(self, naam: str, units: list[str], tijden: Tijden) -> None:
+        if not tijden:
+            return
+        with self._transactie(min(tijden), warmte=False) as db:
+            nu = db.execute(
+                "SELECT units FROM klimaat WHERE apparaat = ?", (naam,)
+            ).fetchone()
+            if not nu or json.loads(nu[0]) != units:  # ondertussen gewijzigd
+                return
+            db.executemany(
+                "INSERT OR REPLACE INTO klimaat_tijd VALUES (?, ?, ?, ?, ?)",
+                [(naam, start, *t) for start, t in tijden.items()],
+            )
+            db.execute(
+                "UPDATE klimaat SET laatste = ? WHERE apparaat = ?",
+                (max(tijden), naam),
+            )
+
+    def klimaat_tijden(self, van: int, tot: int) -> dict[str, Tijden]:
+        """Alleen van apparaten waarvoor nu binnenunits gekozen zijn."""
+        with self._slot:
+            uit: dict[str, Tijden] = {
+                r[0]: {} for r in self.db.execute("SELECT apparaat FROM klimaat")
+            }
+            rijen = self.db.execute(
+                "SELECT * FROM klimaat_tijd WHERE start >= ? AND start < ?", (van, tot)
+            ).fetchall()
+        for naam, start, *t in rijen:
+            if naam in uit:
+                uit[naam][start] = tuple(t)
+        return uit
 
     def afrekening(self, begin: str) -> tuple[float | None, float | None]:
         """(voorschot per maand, eenmalige bonus) van een contractjaar."""

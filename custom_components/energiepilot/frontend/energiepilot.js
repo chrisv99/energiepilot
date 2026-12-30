@@ -20,10 +20,13 @@ const KLEUR = {
   kosten: "var(--energy-grid-consumption-color, #488fc2)",
   opbrengst: "var(--success-color, #43a047)",
   verlies: "var(--error-color, #db4437)",
-  warmte: "#d85a30",
-  tapwater: "#EF9F27",
+  warmte: "#EF9F27",
+  tapwater: "var(--green-color, #4caf50)",
   rest: "#b58d7f",
-  gj: "#378ADD",
+  verwarmen: "var(--red-color, #f44336)",
+  koelen: "#378ADD",
+  onbekend: "#b4b2a9",
+  gj: "var(--primary-text-color)",
   vast: "#888780",
   prijs: "var(--primary-color)",
 };
@@ -42,6 +45,34 @@ const WARMTEDELEN = [
   ["tapwater", "Tapwater", KLEUR.tapwater, "mdi:water-boiler"],
   ["rest", "Warmte, niet gesplitst", KLEUR.rest, "mdi:help-circle-outline"],
 ];
+// Een airco met gekozen binnenunits: [sleutel, tekst, kleur, telt als warmte of koude].
+const AIRCODELEN = [
+  ["verwarmen", "verwarmen", KLEUR.verwarmen, true],
+  ["koelen", "koelen", KLEUR.koelen, true],
+  ["rest", "niet gesplitst", KLEUR.onbekend, true],
+  ["standby", "stand-by", KLEUR.vast, false],
+];
+/* Alles wat warmte of koude levert, als gelijke posten. De tegel, de grafiek en
+   de tabel lezen alleen deze lijst; een nieuwe bron (zoals gas) hoort hier bij.
+   Een post is {bron, naam, kleur, icoon, eenheid, hoeveel(x), kosten(x)}, met x
+   een staaf: h is de stadsverwarming, kwh en euro zijn die van de airco's. */
+function warmteposten(meters, gesplitst) {
+  const uit = [{ bron: "svw", naam: "Warmte, vaste kosten", kort: "Vaste kosten", kleur: KLEUR.vast, icoon: "mdi:calendar-month", kosten: (x) => x.h?.vast || 0 }];
+  const zonder = (h, wat) => h?.[wat === "gj" ? "gj" : "verbruik"] || 0;
+  if (gesplitst)
+    for (const [deel, naam, kleur, icoon] of [WARMTEDELEN[1], WARMTEDELEN[0], WARMTEDELEN[2]]) {
+      const lees = (wat) => ({ h }) => (h?.splitsing ? h.splitsing[deel][wat] : deel === "rest" ? zonder(h, wat) : 0);
+      uit.push({ bron: "svw", deel, naam, kort: naam, kleur, icoon, eenheid: "GJ", hoeveel: lees("gj"), kosten: lees("kosten") });
+    }
+  else uit.push({ bron: "svw", naam: "Stadsverwarming", kort: "Stadsverwarming", kleur: KLEUR.warmte, icoon: "mdi:radiator", eenheid: "GJ", hoeveel: ({ h }) => zonder(h, "gj"), kosten: ({ h }) => zonder(h, "kosten") });
+  const aircos = [...new Set(meters.filter((m) => m.rol === "deel").map((m) => m.naam.slice(m.naam.indexOf(":") + 1)))];
+  for (const apparaat of aircos)
+    for (const [deel, tekst, kleur, telt] of AIRCODELEN) {
+      const sleutel = `deel:${deel}:${apparaat}`;
+      uit.push({ bron: "airco", apparaat, deel, telt, naam: `${apparaat} (${tekst})`, kort: `${apparaat} ${tekst}`, kleur, icoon: "mdi:air-conditioner", eenheid: "kWh", hoeveel: (x) => x.kwh?.[sleutel] || 0, kosten: (x) => x.euro?.[sleutel] || 0 });
+    }
+  return uit;
+}
 // Eén uur: de kosten volgen de verdeling van de GJ.
 const uurSplitsing = (u) => {
   if (u.tapwater == null) return null;
@@ -659,12 +690,38 @@ class EnergiepilotCard extends HTMLElement {
     const totaal = som_van(geld, "totaal") + extra.vast - extra.vermindering;
     const bespaard = som_van(geld, "bespaard");
     const teken = (icoon, kleur) => `<span class="teken" style="--k:${kleur || "var(--primary-text-color)"}"><ha-icon icon="${icoon}"></ha-icon></span>`;
+    // Warmte en koude: elke bron levert posten, zie warmteposten().
+    const posten = warmteposten(data.meters, warm.some((h) => h.splitsing));
+    const totalen = [...warm.map((h) => ({ h })), ...blokken.map((b) => ({ kwh: b.waarden, euro: b.k?.apparaten }))];
+    for (const p of posten) {
+      p.som = p.hoeveel ? totalen.reduce((s, x) => s + p.hoeveel(x), 0) : 0;
+      p.bedrag = totalen.reduce((s, x) => s + p.kosten(x), 0);
+    }
+    const airco = posten.filter((p) => p.bron === "airco" && p.som >= 0.005);
+    const klimaat = geld.length ? airco.filter((p) => p.telt) : [];
+    // Vaste kosten staan alleen in de tabel: van een airco zijn ze niet bekend.
+    const rang = (p) => (p.deel === "verwarming" ? 0 : p.hoeveel ? 1 : 2);
+    const svw = posten.filter((p) => p.bron === "svw").sort((a, b) => rang(a) - rang(b));
+    const inTegel = [...svw.filter((p) => p.hoeveel && Math.abs(p.bedrag) >= 0.005), ...klimaat];
+    const warmteTotaal = som_van(inTegel, "bedrag");
+    // Balk met regels eronder: [naam, bedrag, kleur, lengte in de balk].
+    const verdeel = (rij, voet = "") => {
+      const vol = rij.reduce((t, [, , , lang]) => t + lang, 0);
+      return `<div class="verdeling"><div class="meter">${rij.map(([, , kleur, lang]) => (lang ? `<i style="width:${(100 * lang) / vol}%;background:${kleur}"></i>` : "")).join("")}</div>
+        ${rij.map(([naam, v, kleur]) => `<div class="regel"><span>${kleur ? `<i class="vak" style="background:${kleur}"></i>` : ""}${veilig(naam)}</span><span>${euro(v)}</span></div>`).join("")}${voet && `<small>${voet}</small>`}</div>`;
+    };
+    const verdeling = !inTegel.length ? "" : verdeel(inTegel.map((p) => [p.kort, p.bedrag, p.kleur, Math.max(0, p.bedrag)]), warm.length && klimaat.length ? "Airco telt ook mee in stroom" : "");
+    const [afname, terug, met, zonderBatterij] = ["inkoop", "teruglevering", "met", "zonder"].map((k) => som_van(geld, k));
+    const perStroom = verdeel([["Afname", afname, TEGEL.net_in, Math.abs(afname)], ...(rollen.has("net_uit") ? [["Teruglevering", terug, TEGEL.net_uit, Math.abs(terug)]] : [])]);
+    const perBatterij = verdeel([["Zonder batterij", zonderBatterij, "", 0], ["Met batterij", met, TEGEL.verbruik, Math.max(0, met)], [bespaard < -0.0049 ? "Gekost" : "Bespaard", Math.abs(bespaard), bespaard < -0.0049 ? KLEUR.verlies : KLEUR.opbrengst, Math.abs(bespaard)]]);
+    const gjTekst = warm.length ? `${getal(som_van(warm, "gj"), 2)} GJ` : "";
     const tegels = [
-      geld.length && ["mdi:cash", "Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten"],
-      geld.length && batterij && ["mdi:piggy-bank-outline", "Bespaard door batterij", euro(bespaard), "t.o.v. geen batterij", bespaard > 0.0049 ? KLEUR.opbrengst : bespaard < -0.0049 ? KLEUR.verlies : ""],
-      warm.length && ["mdi:radiator", "Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`],
+      geld.length && ["mdi:cash", "Kosten stroom", euro(met), `${met < -0.0049 ? "opbrengst, " : ""}zonder vaste kosten`, "", perStroom],
+      geld.length && batterij && ["mdi:piggy-bank-outline", "Bespaard door batterij", euro(bespaard), "t.o.v. geen batterij", bespaard > 0.0049 ? KLEUR.opbrengst : bespaard < -0.0049 ? KLEUR.verlies : "", perBatterij],
+      (warm.length || klimaat.length) && [klimaat.length ? "mdi:thermometer" : "mdi:radiator", klimaat.length ? "Warmte en koude" : "Kosten warmte", euro(warmteTotaal),
+        [gjTekst, warm.length && "zonder vaste kosten", !warm.length && "airco telt ook mee in stroom"].filter(Boolean).join(" · "), "", verdeling],
     ].filter(Boolean)
-      .map(([icoon, naam, waarde, onder, kleur]) => `<article>${teken(icoon, kleur)}<div><div class="klein">${naam}</div><small>${onder}</small></div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div></article>`)
+      .map(([icoon, naam, waarde, onder, kleur, extra = ""]) => `<article>${teken(icoon, kleur)}<div><div class="klein">${naam}</div><small>${onder}</small></div><div class="groot" ${kleur ? `style="color:${kleur}"` : ""}>${waarde}</div>${extra}</article>`)
       .join("");
     // Wat er binnenkomt is samen evenveel als waar het heen gaat; de balkjes
     // van beide kanten hebben daarom dezelfde schaal.
@@ -676,18 +733,21 @@ class EnergiepilotCard extends HTMLElement {
         post("ontladen", "mdi:battery-minus", "Batterij uit"),
       ]],
       ["Gaat naar", [
-        ["mdi:home-lightning-bolt", "Verbruik", som.verbruik || 0, `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`, TEGEL.verbruik],
+        ["mdi:home-lightning-bolt", "Verbruik", som.verbruik || 0, `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`, TEGEL.verbruik,
+          [...new Set(airco.map((p) => p.apparaat))].map((a) => [a, airco.filter((p) => p.apparaat === a)])],
         post("net_uit", "mdi:transmission-tower-export", "Teruglevering"),
         post("laden", "mdi:battery-plus", "Batterij in"),
       ]],
-    ].map(([naam, posten]) => [naam, posten.filter(Boolean)]);
-    const samen = kanten.map(([, posten]) => posten.reduce((t, x) => t + x[2], 0));
+    ].map(([naam, rij]) => [naam, rij.filter(Boolean)]);
+    const samen = kanten.map(([, rij]) => rij.reduce((t, x) => t + x[2], 0));
     const schaal = Math.max(...samen);
-    const balans = !data.meters.length ? "" : `<div class="balans">${kanten.map(([naam, posten], i) => `<article>
+    const balans = !data.meters.length ? "" : `<div class="balans">${kanten.map(([naam, rij], i) => `<article>
       <div class="kop"><b>${naam}</b><span class="klein">${kwh(samen[i])}</span></div>
-      ${posten.map(([icoon, tekst, v, uitleg, kleur]) => `<div class="post">${teken(icoon, kleur)}<div>
+      ${rij.map(([icoon, tekst, v, uitleg, kleur, delen = []]) => `<div class="post">${teken(icoon, kleur)}<div>
         <div class="regel"><span>${tekst}${uitleg ? ` <small>${uitleg}</small>` : ""}</span><b>${kwh(v)}</b></div>
-        <div class="meter"><i style="width:${schaal > 0 ? Math.max(0, v / schaal) * 100 : 0}%;background:${kleur}"></i></div></div></div>`).join("")}
+        <div class="meter"><i style="width:${schaal > 0 ? Math.max(0, v / schaal) * 100 : 0}%;background:${kleur}"></i></div>
+        ${delen.map(([naam, stukken]) => `<div class="waarvan"><div class="regel"><small>waarvan ${veilig(naam)}</small><small>${kwh(som_van(stukken, "som"))}</small></div>
+          <div class="meter">${stukken.map((p) => `<i style="width:${schaal > 0 ? (100 * p.som) / schaal : 0}%;background:${p.kleur}" title="${veilig(p.kort)} ${kwh(p.som)}"></i>`).join("")}</div></div>`).join("")}</div></div>`).join("")}
     </article>`).join("")}</div>`;
 
     const fijn = !dag ? "" : `<div class="groep">
@@ -742,9 +802,9 @@ class EnergiepilotCard extends HTMLElement {
         eenheid: "€", per, hoog: 180,
         punten: blokken.map((b) => ({
           van: b.van,
-          delen: [[b.k?.totaal || 0, (b.k?.totaal || 0) < 0 ? KLEUR.opbrengst : KLEUR.kosten]],
-          popup: () => `<strong>${tijd(b)}</strong>${b.k?.totaal === undefined ? rij("Kosten", "onbekend") : `${rij("Inkoop", euro(b.k.inkoop))}${rij("Teruglevering", euro(b.k.teruglevering))}
-            ${b.k.vast ? rij("Vaste kosten", euro(b.k.vast)) : ""}${b.k.vermindering ? rij("Vermindering belasting", euro(-b.k.vermindering)) : ""}<div class="totaal"><span>Totaal</span><b>${euro(b.k.totaal)}</b></div>`}`,
+          delen: [[b.k?.met || 0, (b.k?.met || 0) < 0 ? KLEUR.opbrengst : KLEUR.kosten]],
+          popup: () => `<strong>${tijd(b)}</strong>${b.k?.met === undefined ? rij("Kosten", "onbekend") : `${rij("Inkoop", euro(b.k.inkoop))}${rij("Teruglevering", euro(b.k.teruglevering))}
+            <div class="totaal"><span>Totaal</span><b>${euro(b.k.met)}</b></div>`}`,
         })),
       }), vak("Betalen", KLEUR.kosten) + vak("Levert op", KLEUR.opbrengst));
       if (batterij)
@@ -759,75 +819,82 @@ class EnergiepilotCard extends HTMLElement {
         }), vak("Bespaard", KLEUR.opbrengst) + vak("Gekost", KLEUR.verlies));
     }
 
-    // Stadsverwarming: kosten als staven (links) en verbruik als lijn (rechts).
-    // Per dag en uur alleen met echte waarden; die komen van een gekoppelde bron.
-    const warmte = dag ? (data.warmte_uren || []).map((u) => ({ van: u.van, h: { gj: u.gj, verbruik: u.kosten || 0, vast: 0, totaal: u.kosten || 0, geschat: u.geschat, splitsing: uurSplitsing(u) } }))
-      : this._zicht === "jaar" || this._zicht === "jaren" || warm.some((h) => h.bron) ? blokken : [];
-    if (warm.length && warmte.length) {
+    // Warmte en koude: kosten als staven (links) en GJ als lijn (rechts).
+    // Stadsverwarming per dag en uur alleen met echte waarden; die komen van een
+    // gekoppelde bron.
+    const metWarmte = warm.length && (dag ? data.warmte_uren?.length : this._zicht === "jaar" || this._zicht === "jaren" || warm.some((h) => h.bron));
+    if (metWarmte || klimaat.length) {
+      let staven = blokken.map((b) => ({ van: b.van, h: metWarmte ? b.h : null, kwh: b.waarden, euro: b.k?.apparaten }));
+      if (dag) {
+        const uren = new Map();
+        const uur = (van) => uren.get(+new Date(van)) || uren.set(+new Date(van), { van, h: null }).get(+new Date(van));
+        for (const u of data.deel_uren || []) Object.assign(uur(u.van), { kwh: u.kwh, euro: u.kosten });
+        for (const u of data.warmte_uren || []) uur(u.van).h = { gj: u.gj, verbruik: u.kosten || 0, vast: 0, totaal: u.kosten || 0, geschat: u.geschat, splitsing: uurSplitsing(u) };
+        staven = [...uren.values()].sort((x, y) => new Date(x.van) - new Date(y.van));
+      }
       const perWarmte = dag ? "uur" : per;
-      const metKosten = warmte.some((b) => b.h?.totaal);
-      const metVast = warmte.some((b) => b.h?.vast);
-      const gesplitst = warmte.some((b) => b.h?.splitsing);
-      const metRest = gesplitst && warmte.some((b) => b.h?.gj && (!b.h.splitsing || b.h.splitsing.rest.gj >= 0.0005));
-      const cijfer = metKosten ? "kosten" : "gj";
-      const delen = (h) => (!h ? [] : h.splitsing ? WARMTEDELEN.map(([naam, , kleur]) => [h.splitsing[naam][cijfer], kleur])
-        : [[metKosten ? h.verbruik : h.gj, gesplitst ? KLEUR.rest : KLEUR.warmte]]);
-      const splitsregels = (h) => WARMTEDELEN.filter(([naam]) => h.splitsing[naam].gj >= 0.0005)
-        .map(([naam, tekst, kleur]) => rij(tekst, `${getal(h.splitsing[naam].gj, dag ? 3 : 2)} GJ${metKosten ? ` · ${euro(h.splitsing[naam].kosten)}` : ""}`, kleur)).join("");
-      uit += figuur("Stadsverwarming", "", this._grafiek({
-        eenheid: metKosten ? "€" : "GJ", per: perWarmte, hoog: 200, rechts: metKosten ? { eenheid: "GJ", kleur: KLEUR.gj } : null,
-        punten: warmte.map((b) => ({
-          van: b.van, geschat: b.h?.geschat, rechts: b.h ? b.h.gj : null,
-          delen: [...(metKosten ? [[b.h?.vast || 0, KLEUR.vast]] : []), ...delen(b.h)],
-          popup: () => `<strong>${naamVanBlok(perWarmte, new Date(b.van), true)}</strong>${!b.h ? rij("Verbruik", "geen gegevens") : `${rij("Verbruik", `${getal(b.h.gj, dag ? 3 : 2)} GJ`, metKosten ? KLEUR.gj : "")}
-            ${b.h.splitsing ? splitsregels(b.h) : ""}${metKosten ? rij("Verbruikskosten", euro(b.h.verbruik), b.h.splitsing ? "" : gesplitst ? KLEUR.rest : KLEUR.warmte) : ""}${b.h.vast ? `${rij("Vaste kosten", euro(b.h.vast), KLEUR.vast)}<div class="totaal"><span>Totaal</span><b>${euro(b.h.totaal)}</b></div>` : ""}`}`,
+      const metKosten = klimaat.length > 0 || staven.some((x) => x.h?.totaal);
+      const waarde = metKosten ? "kosten" : "hoeveel";
+      const mee = posten.filter((p) => p.hoeveel && (p.bron === "airco" ? klimaat.includes(p) : metWarmte) && (p.deel === "verwarming" || p.deel === "tapwater" || staven.some((x) => Math.abs(p[waarde](x)) >= 0.0005)));
+      const lijn = metWarmte && metKosten;
+      const geschat = staven.some((x) => x.h?.geschat);
+      uit += figuur(klimaat.length ? "Warmte en koude" : "Stadsverwarming", "", this._grafiek({
+        eenheid: metKosten ? "€" : "GJ", per: perWarmte, hoog: 200, rechts: lijn ? { eenheid: "GJ", kleur: KLEUR.gj } : null,
+        punten: staven.map((x) => ({
+          van: x.van, rechts: x.h ? x.h.gj : null,
+          geschat: x.h?.geschat, // alleen over het deel van de stadsverwarming
+          geschatTot: mee.filter((p) => p.bron === "svw").reduce((s, p) => s + Math.max(0, p[waarde](x)), 0),
+          delen: mee.map((p) => [p[waarde](x), p.kleur]),
+          popup: () => {
+            const regels = mee.filter((p) => Math.abs(p.kosten(x)) >= 0.005 || p.hoeveel?.(x) >= 0.0005);
+            const tekst = (p) => [p.hoeveel && (p.eenheid === "GJ" ? `${getal(p.hoeveel(x), dag ? 3 : 2)} GJ` : kwh(p.hoeveel(x))), metKosten && euro(p.kosten(x))].filter(Boolean).join(" · ");
+            return `<strong>${naamVanBlok(perWarmte, new Date(x.van), true)}</strong>${regels.map((p) => rij(veilig(p.kort), tekst(p), p.kleur)).join("") || rij("Verbruik", x.h || x.kwh ? "geen" : "geen gegevens")}
+              ${x.h && regels.filter((p) => p.eenheid === "GJ").length > 1 ? rij("Stadsverwarming samen", `${getal(x.h.gj, dag ? 3 : 2)} GJ`, lijn ? KLEUR.gj : "") : ""}
+              ${metKosten && regels.length > 1 ? `<div class="totaal"><span>Totaal</span><b>${euro(regels.reduce((s, p) => s + p.kosten(x), 0))}</b></div>` : ""}`;
+          },
         })),
-      }), (gesplitst ? WARMTEDELEN.filter(([naam]) => naam !== "rest" || metRest).map(([, tekst, kleur]) => vak(tekst, kleur)).join("") : "")
-        + (metKosten ? (gesplitst ? "" : vak(metVast ? "Verbruikskosten" : "Kosten", KLEUR.warmte)) + (metVast ? vak("Vaste kosten", KLEUR.vast) : "") + vak("Verbruik in GJ (rechteras)", KLEUR.gj) : "")
-        + (warmte.some((b) => b.h?.geschat) ? `<span><i class="arcering"></i>${dag && gesplitst ? "Verdeling geschat" : "Deels geschat"}</span>` : ""));
+      }), mee.map((p) => vak(veilig(p.kort), p.kleur)).join("") + (lijn ? vak(klimaat.length ? "Stadsverwarming in GJ (rechteras)" : "Verbruik in GJ (rechteras)", KLEUR.gj) : "")
+        + (geschat ? `<span><i class="arcering"></i>${dag && posten.some((p) => p.deel === "tapwater") ? "Verdeling geschat" : "Deels geschat"}</span>` : ""));
     }
 
     // Wat als 0,00 kWh getoond zou worden, laten we weg.
     const apparaten = data.meters.filter((m) => m.rol === "apparaat" && (som[m.sleutel] || 0) >= 0.005);
     const kosten = {};
     for (const k of geld) for (const [n, v] of Object.entries(k.apparaten)) kosten[n] = (kosten[n] || 0) + v;
-    if (apparaten.length || warm.length) {
+    const vastStroom = [["Stroom, vaste kosten", som_van(geld, "vast") + extra.vast, "mdi:calendar-month"], ["Vermindering energiebelasting", -som_van(geld, "vermindering") - extra.vermindering, "mdi:cash-minus"]].filter(([, v]) => Math.abs(v) >= 0.005);
+    if (apparaten.length || warm.length || vastStroom.length) {
       const verbruik = som.verbruik || 0;
       const rest = Math.max(0, verbruik - apparaten.reduce((s, m) => s + (som[m.sleutel] || 0), 0));
       const gekocht = som_van(geld, "gekocht");
       const gemiddeld = gekocht > 0 ? som_van(geld, "inkoop") / gekocht : null;
-      const regel = (naam, v, bedrag) => {
+      const regel = (naam, v, bedrag, icoon = "mdi:power-plug", kleur = "") => {
         const aandeel = verbruik ? Math.min(100, (v / verbruik) * 100) : 0;
         const prijs = geld.length && bedrag !== null && v > 0 ? euro(bedrag / v, 3) : "–";
-        return `<tr><td><ha-icon icon="mdi:power-plug"></ha-icon>${veilig(naam)}<div class="streep"><i style="width:${aandeel}%"></i></div></td>
+        return `<tr><td><ha-icon icon="${icoon}"${kleur ? ` style="color:${kleur}"` : ""}></ha-icon>${veilig(naam)}<div class="streep"><i style="width:${aandeel}%${kleur ? `;background:${kleur}` : ""}"></i></div></td>
           <td data-k="Verbruik">${kwh(v)}</td><td data-k="Aandeel">${getal(aandeel, 0)}%</td><td data-k="Gem. prijs">${prijs}</td><td data-k="Kosten">${geld.length && bedrag !== null ? euro(bedrag) : "–"}</td></tr>`;
       };
-      let rijen = apparaten.map((m) => regel(m.naam, som[m.sleutel] || 0, kosten[m.sleutel] || 0)).join("");
+      let rijen = apparaten.map((m) => {
+        const delen = airco.filter((p) => p.apparaat === m.naam);
+        return delen.length ? delen.map((p) => regel(p.naam, p.som, p.bedrag, p.icoon, p.kleur)).join("") : regel(m.naam, som[m.sleutel] || 0, kosten[m.sleutel] || 0);
+      }).join("");
       if (apparaten.length) rijen += regel("Overig", rest, gemiddeld === null ? null : rest * gemiddeld);
       if (warm.length) {
         const gj = som_van(warm, "gj");
-        const regel = (icoon, naam, x, kosten) => `<tr><td><ha-icon icon="${icoon}"></ha-icon>${naam}</td><td data-k="Verbruik">${getal(x, 2)} GJ</td><td data-k="Aandeel">${gj > 0 ? `${getal((100 * x) / gj, 0)}%` : ""}</td>
-          <td data-k="Prijs">${x > 0 ? `${euro(kosten / x)}/GJ` : "–"}</td><td data-k="Kosten">${euro(kosten)}</td></tr>`;
-        if (warm.some((h) => h.splitsing)) {
-          const deel = (naam, wat) => warm.reduce((s, h) => s + (h.splitsing ? h.splitsing[naam][wat] : naam === "rest" ? h[wat === "gj" ? "gj" : "verbruik"] : 0), 0);
-          const geschat = warm.some((h) => h.splitsing?.geschat) ? " (geschat)" : "";
-          for (const [naam, tekst, , icoon] of WARMTEDELEN)
-            if (naam !== "rest" || deel(naam, "gj") >= 0.005) rijen += regel(icoon, `${tekst}${naam === "rest" ? "" : geschat}`, deel(naam, "gj"), deel(naam, "kosten"));
-          const vast = som_van(warm, "vast");
-          if (vast) rijen += `<tr><td><ha-icon icon="mdi:calendar-month"></ha-icon>Warmte, vaste kosten</td><td></td><td></td><td></td><td data-k="Kosten">${euro(vast)}</td></tr>`;
-        } else rijen += `<tr><td><ha-icon icon="mdi:radiator"></ha-icon>Stadsverwarming</td><td data-k="Verbruik">${getal(gj, 2)} GJ</td><td></td>
-          <td data-k="Prijs">${gj > 0 ? `${euro(som_van(warm, "verbruik") / gj)}/GJ` : "–"}</td><td data-k="Kosten">${euro(som_van(warm, "totaal"))}</td></tr>`;
+        const splitsing = posten.some((p) => p.deel === "tapwater");
+        const geschat = warm.some((h) => h.splitsing?.geschat) ? " (geschat)" : "";
+        const teken = (p) => `<ha-icon icon="${p.icoon}" style="color:${p.kleur}"></ha-icon>`;
+        const vast = posten.find((p) => p.bron === "svw" && !p.hoeveel);
+        for (const p of svw.filter((p) => p.hoeveel && (p.deel !== "rest" || p.som >= 0.005)))
+          rijen += `<tr><td>${teken(p)}${p.naam}${p.deel && p.deel !== "rest" ? geschat : ""}</td><td data-k="Verbruik">${getal(p.som, 2)} GJ</td><td data-k="Aandeel">${splitsing && gj > 0 ? `${getal((100 * p.som) / gj, 0)}%` : ""}</td>
+            <td data-k="Prijs">${p.som > 0 ? `${euro(p.bedrag / p.som)}/GJ` : "–"}</td><td data-k="Kosten">${euro(p.bedrag)}</td></tr>`;
+        if (vast.bedrag) rijen += `<tr><td>${teken(vast)}${vast.naam}</td><td></td><td></td><td></td><td data-k="Kosten">${euro(vast.bedrag)}</td></tr>`;
       }
-      uit += `<figure><figcaption>Apparaten en warmte</figcaption><div class="schuif"><table class="stapel">
+      const vasteRij = (icoon, naam, v) => `<tr><td><ha-icon icon="${icoon}" style="color:${KLEUR.vast}"></ha-icon>${naam}</td><td></td><td></td><td></td><td data-k="Kosten">${euro(v)}</td></tr>`;
+      rijen += vastStroom.map(([naam, v, icoon]) => vasteRij(icoon, naam, v)).join("");
+      uit += `<figure><figcaption>${apparaten.length || warm.length ? "Apparaten en warmte" : "Vaste kosten"}</figcaption><div class="schuif"><table class="stapel">
         <tr class="koprij"><th>Naam</th><th>Verbruik</th><th>Aandeel</th><th>Gem. prijs</th><th>Kosten</th></tr>${rijen}</table></div>
         ${geld.length && apparaten.length ? `<p class="klein">Kosten van apparaten zijn geschat tegen de inkoopprijs van elk moment; met zon of batterij zijn ze samen hoger dan de rekening.</p>` : ""}</figure>`;
     }
-
-    if (geld.length && batterij)
-      uit += `<figure><figcaption>Batterij</figcaption><table><tbody>
-        <tr><td><ha-icon icon="mdi:battery-off-outline"></ha-icon>Stroom zonder batterij</td><td>${euro(som_van(geld, "zonder"))}</td></tr>
-        <tr><td><ha-icon icon="mdi:battery"></ha-icon>Stroom met batterij</td><td>${euro(som_van(geld, "met"))}</td></tr>
-        <tr class="som"><td>Bespaard door batterij</td><td>${euro(bespaard)}</td></tr></tbody></table></figure>`;
 
     const kolommen = [["verbruik", "Verbruik"], ["net_in", "Van net"], ["net_uit", "Terug"], ["zon", "Zon"], ["laden", "Batt. in"], ["ontladen", "Batt. uit"]]
       .filter(([k]) => k === "verbruik" || rollen.has(k));
@@ -850,7 +917,7 @@ class EnergiepilotCard extends HTMLElement {
         .map((r) => `<tr><td>${r.naam}</td>${kolommen.map(([k]) => `<td>${cel(r.w, k)}</td>`).join("")}${geld.length ? `<td>${r.kosten === undefined ? "–" : euro(r.kosten)}</td>` : ""}</tr>`).join("")}
         ${[["Vaste kosten", extra.vast], ["Vermindering energiebelasting", -extra.vermindering]].filter(([, v]) => v)
           .map(([naam, v]) => `<tr><td>${naam}</td>${kolommen.map(() => "<td></td>").join("")}<td>${euro(v)}</td></tr>`).join("")}
-        <tr class="som"><td>Totaal</td>${kolommen.map(([k]) => `<td>${cel(som, k)}</td>`).join("")}${geld.length ? `<td>${euro(totaal)}</td>` : ""}</tr></tbody>
+        <tr class="som"><td>Totaal${vastStroom.length ? " met vaste kosten" : ""}</td>${kolommen.map(([k]) => `<td>${cel(som, k)}</td>`).join("")}${geld.length ? `<td>${euro(totaal)}</td>` : ""}</tr></tbody>
     </table></div></details>`;
     return uit;
   }
@@ -912,8 +979,10 @@ class EnergiepilotCard extends HTMLElement {
           else diepte -= v;
           uit += `<rect x="${mid - staaf / 2}" y="${y1}" width="${staaf}" height="${Math.max(0, y2 - y1)}" style="fill:${kleur}"/>`;
         }
-      if (p.geschat && hoogte + diepte)
-        uit += `<rect x="${mid - staaf / 2}" y="${y(hoogte)}" width="${staaf}" height="${y(-diepte) - y(hoogte)}" fill="url(#arc${n})"/>`;
+      if (p.geschat && hoogte + diepte) {
+        const [boven, onder] = p.geschatTot === undefined ? [hoogte, -diepte] : [p.geschatTot, 0];
+        uit += `<rect x="${mid - staaf / 2}" y="${y(boven)}" width="${staaf}" height="${y(onder) - y(boven)}" fill="url(#arc${n})"/>`;
+      }
       if (i % elke === 0)
         uit += `<text x="${mid}" y="${hoog - 4}" class="as" text-anchor="middle">${naamVanBlok(per, new Date(p.van), false)}</text>`;
     });
@@ -1007,7 +1076,7 @@ class EnergiepilotCard extends HTMLElement {
 }
 
 const STIJL = `
-  :host { display: flex; flex-direction: column; gap: 8px; color: var(--primary-text-color); --knop: rgba(0,0,0,.07); --knop-aan: rgba(0,0,0,.13); color-scheme: light; }
+  :host { display: flex; flex-direction: column; gap: 8px; color: var(--primary-text-color); --knop: rgba(0,0,0,.07); --knop-aan: rgba(0,0,0,.13); --blauw: #378ADD; color-scheme: light; }
   :host([donker]) { --knop: rgba(0,0,0,.2); --knop-aan: rgba(0,0,0,.32); color-scheme: dark; }
   ha-card.vlak { padding: 16px; }
   nav { display: flex; gap: 4px; }
@@ -1019,7 +1088,7 @@ const STIJL = `
   input, select { font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--knop); box-sizing: border-box; height: 36px;
     border: 1px solid rgba(127,127,127,.25); border-radius: 18px; padding: 0 14px; min-width: 0; }
   input:hover, select:hover { background-color: var(--knop-aan); }
-  input:focus, select:focus { outline: none; border-color: var(--primary-color); }
+  input:focus, select:focus { outline: none; border-color: var(--blauw); }
   input[type="checkbox"] { height: 18px; width: 18px; margin: 0 4px 0 0; padding: 0; accent-color: var(--primary-color); }
   input[type="checkbox"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   select { appearance: none; -webkit-appearance: none; padding-right: 34px; text-overflow: ellipsis; cursor: pointer;
@@ -1060,7 +1129,7 @@ const STIJL = `
   :host([smal]) nav { flex-wrap: wrap; }
   :host([smal]) nav button { flex: 1 1 40%; padding: 0 6px; }
   .titel:hover, button:not(.aan):not(:disabled):hover { background: var(--knop-aan); }
-  .titel:focus-within { border-color: var(--primary-color); }
+  .titel:focus-within { border-color: var(--blauw); }
   .titel ha-icon { --mdc-icon-size: 20px; opacity: .7; }
   .maanden { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 5; width: 250px; box-sizing: border-box; padding: 10px;
     font-size: 14px; background: var(--card-background-color, #fff); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
@@ -1071,13 +1140,13 @@ const STIJL = `
   button { font: inherit; line-height: 1; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 36px;
     color: var(--primary-text-color); background: var(--knop);
     border: 1px solid rgba(127,127,127,.25); border-radius: 18px; padding: 0 14px; min-width: 36px; cursor: pointer; }
-  button.aan { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+  button.aan { background: var(--blauw); border-color: var(--blauw); color: #fff; }
   button:disabled { opacity: .4; cursor: default; }
   section { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   article { background: rgba(127,127,127,.12); border-radius: 12px; padding: 12px 14px; }
   article small { opacity: .7; }
   .geld { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-  .geld article { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; }
+  .geld article { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; align-content: start; }
   .geld .groot { grid-column: 1 / -1; font-size: 1.9em; line-height: 1.15; margin: 0; }
   .teken { width: 36px; height: 36px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
     color: var(--k); background: color-mix(in srgb, var(--k) 17%, transparent); }
@@ -1091,7 +1160,14 @@ const STIJL = `
   .regel { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .regel small { margin-left: 4px; }
   .meter { height: 6px; border-radius: 3px; background: rgba(127,127,127,.25); margin-top: 5px; overflow: hidden; }
-  .meter i { display: block; height: 100%; border-radius: 3px; }
+  .meter { display: flex; }
+  .meter i { display: block; height: 100%; border-radius: 3px; flex: none; }
+  .meter i + i, .meter i:not(:last-child) { border-radius: 0; }
+  .waarvan { margin: 6px 0 0 14px; }
+  .waarvan .meter { height: 4px; margin-top: 3px; }
+  .verdeling { grid-column: 1 / -1; font-size: .9em; }
+  .verdeling .regel { margin-top: 5px; }
+  .vak { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
   :host([smal]) .balans { grid-template-columns: 1fr; }
   :host([smal]) .regel small { display: block; margin: 0; }
   :host([smal]) .geld { grid-template-columns: 1fr; }

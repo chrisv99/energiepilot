@@ -523,7 +523,7 @@ def stroom(
         v["gekocht"] += net_in
         v["prijzen"].append(p.inkoop)
         for k, kwh in w.items():
-            if k.startswith("apparaat:"):
+            if k.startswith(("apparaat:", "deel:")):
                 v["apparaten"][k] = v["apparaten"].get(k, 0.0) + kwh * p.inkoop
     for d in dagen:
         vast, vermindering = vast_per_dag(tarieven, d)

@@ -88,10 +88,12 @@
           "data": {
             "naam": "Name",
             "entiteit": "Total consumption",
-            "max_apparaat": "Maximum power"
+            "max_apparaat": "Maximum power",
+            "units": "Split heating and cooling using"
           },
           "data_description": {
-            "max_apparaat": "It can never run higher than this. A larger jump of the meter is not counted."
+            "max_apparaat": "It can never run higher than this. A larger jump of the meter is not counted.",
+            "units": "Optional, for an air conditioner. Choose all indoor units on this meter: their mode decides whether usage is heating or cooling. Empty: no split."
           }
         },
         "reconfigure": {
@@ -99,10 +101,12 @@
           "data": {
             "naam": "Name",
             "entiteit": "Total consumption",
-            "max_apparaat": "Maximum power"
+            "max_apparaat": "Maximum power",
+            "units": "Split heating and cooling using"
           },
           "data_description": {
-            "max_apparaat": "It can never run higher than this. A larger jump of the meter is not counted."
+            "max_apparaat": "It can never run higher than this. A larger jump of the meter is not counted.",
+            "units": "Optional, for an air conditioner. Choose all indoor units on this meter: their mode decides whether usage is heating or cooling. Empty: no split."
           }
         }
       },

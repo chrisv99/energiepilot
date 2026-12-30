@@ -45,7 +45,7 @@ def grenzen(van: date, tot: date, per: str, tz: tzinfo) -> list[int]:
 
 
 def sleutel(rol: str, naam: str) -> str:
-    return f"apparaat:{naam}" if rol == "apparaat" else rol
+    return f"{rol}:{naam}" if rol in ("apparaat", "deel") else rol
 
 
 def reeks(

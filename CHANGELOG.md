@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 (30 december 2026)
+
+- Airco splitsen in verwarmen, koelen en stand-by: kies bij het apparaat de binnenunits die op de meter zitten (optioneel)
+- De tegel **Warmte en koude** telt stadsverwarming en airco samen, met de verdeling eronder. Zonder airco heet hij **Kosten warmte**
+- **Kosten stroom** en **Bespaard door batterij** hebben ook een verdeling; de losse tabel *Batterij* vervalt
+- De tegels en grafieken met kosten zijn zonder vaste kosten; die staan samen onderaan in de tabel, met de vermindering energiebelasting
+- Gekozen knoppen zijn blauw, los van het thema
+- De airco staat onder **Verbruik**, in de grafiek **Warmte en koude** en gesplitst in de tabel
+- Nieuwe kleuren: verwarming oranje, tapwater groen, airco verwarmen rood en koelen blauw
+
 ## 0.11.0 (30 december 2026)
 
 - Nieuwe tegels: kosten en besparing groot bovenaan, daaronder een energiebalans die laat zien waar de stroom vandaan komt en waar die heen gaat

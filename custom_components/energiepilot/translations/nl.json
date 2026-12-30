@@ -88,10 +88,12 @@
           "data": {
             "naam": "Naam",
             "entiteit": "Totaal verbruik",
-            "max_apparaat": "Maximaal vermogen"
+            "max_apparaat": "Maximaal vermogen",
+            "units": "Verwarmen en koelen splitsen met"
           },
           "data_description": {
-            "max_apparaat": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee."
+            "max_apparaat": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee.",
+            "units": "Optioneel, voor een airco. Kies alle binnenunits die op deze meter zitten: hun stand bepaalt of het verbruik verwarmen of koelen is. Leeg: niet splitsen."
           }
         },
         "reconfigure": {
@@ -99,10 +101,12 @@
           "data": {
             "naam": "Naam",
             "entiteit": "Totaal verbruik",
-            "max_apparaat": "Maximaal vermogen"
+            "max_apparaat": "Maximaal vermogen",
+            "units": "Verwarmen en koelen splitsen met"
           },
           "data_description": {
-            "max_apparaat": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee."
+            "max_apparaat": "Meer dan dit kan er nooit lopen. Een grotere sprong van de teller telt niet mee.",
+            "units": "Optioneel, voor een airco. Kies alle binnenunits die op deze meter zitten: hun stand bepaalt of het verbruik verwarmen of koelen is. Leeg: niet splitsen."
           }
         }
       },

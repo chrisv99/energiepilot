@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timedelta, tzinfo
 from functools import partial
 from typing import Any
 
-from .kern import afrekening, kosten, tapwater
+from .kern import afrekening, klimaat, kosten, tapwater
 from .kern.reeks import grenzen, reeks, sleutel
 from .opslag import Database
 
@@ -61,6 +61,10 @@ def _stroom(
         min([g[0], *(_ts(b, tz) for b, _ in nieuw)]),
         max([g[-1], *(_ts(e, tz) for _, e in nieuw)]),
     )
+    if bekend := db.klimaat_tijden(g[0], g[-1]):
+        alles += klimaat.deelrijen(
+            (r for r in alles if g[0] <= r["start"] < g[-1]), bekend
+        )
     blokken = _blokken(alles)
 
     def saldo(jaar: tuple[date, date]):
@@ -197,6 +201,26 @@ def _rapport(
             d += timedelta(days=1)
     werk = _stroom_per_jaar if per in ("jaar", "maand") else _stroom
     uit |= werk(db, tarieven, van, tot, per, dagen, tz, zon_op)
+    # De grafiek van warmte en koude is op een dag altijd per uur.
+    uit["deel_uren"] = []
+    if van == tot and any(m["rol"] == "deel" for m in uit["meters"]):
+        uur = (
+            uit
+            if per == "uur"
+            else _stroom(db, tarieven, van, tot, "uur", dagen, tz, zon_op)
+        )
+        uit["deel_uren"] = [
+            {
+                "van": b["van"],
+                "kwh": {k: v for k, v in b["waarden"].items() if k[:5] == "deel:"},
+                "kosten": {
+                    k: v
+                    for k, v in ((c or {}).get("apparaten") or {}).items()
+                    if k[:5] == "deel:"
+                },
+            }
+            for b, c in zip(uur["blokken"], uur["kosten"], strict=True)
+        ]
     # Bij een dag in uren of kwartieren staan de vaste kosten los van de staven.
     uit["dag_vast"] = None
     if van == tot and per not in ("jaar", "maand", "dag") and dagen:

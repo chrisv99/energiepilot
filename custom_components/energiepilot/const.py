@@ -18,6 +18,7 @@ MAX_NET = "max_net"
 MAX_ZON = "max_zon"
 MAX_BATTERIJ = "max_batterij"
 MAX_APPARAAT = "max_apparaat"
+UNITS = "units"
 
 STANDAARD_MAX = {MAX_NET: 25.0, MAX_ZON: 10.0, MAX_BATTERIJ: 10.0, MAX_APPARAAT: 10.0}
 MAX_VAN_ROL = {

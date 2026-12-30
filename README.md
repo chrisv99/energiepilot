@@ -79,6 +79,7 @@ kWh te zien.
 - **Tijdblokken:** voor vaste contracten met prijzen per dagdeel of seizoen. Per blok vul je de uren, de dagen (alle, maandag t/m vrijdag, weekend, of weekend en feestdagen), de periode van het jaar en de prijs in. Past een moment in meer blokken, dan geldt het bovenste; buiten de blokken geldt de gewone prijs. *Voorbeeld zomer en winter* vult een indeling met zes prijzen vast in.
 - **Meterstanden:** stand of maandverbruik van de stadsverwarming in GJ. Zelf ingevoerde warmte is alleen per maand en jaar te zien.
 - **Bedragen** worden steeds opnieuw berekend; een tarief achteraf wijzigen verandert de bedragen en niet het verbruik.
+- **Kosten** in de tegels en grafieken zijn zonder vaste kosten. Die staan samen onderaan in de tabel, met de vermindering energiebelasting.
 - **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.
 - **Salderen** (tot 2027) wordt verrekend vanaf het begin van het contract, per contractjaar. Dat is de begindatum van de periode, of een ingevulde dag en maand als de prijs tijdens het contract wijzigde. Bij meer tarieven valt teruglevering weg tegen de prijs van het eigen tarief, ook als een overschot van de afname in een ander tarief afgaat, zoals op een jaarnota. Alleen wat je over het hele contractjaar meer teruglevert dan je afneemt krijgt de vergoeding. Dag- en maandbedragen zijn dan een benadering.
 - **Dynamisch:** beursprijzen worden bewaard vanaf de installatie. Voor eerdere dagen is er geen prijs, en dat staat erbij.
@@ -87,6 +88,17 @@ kWh te zien.
 - Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
 
 Alleen een beheerder kan tarieven en standen wijzigen.
+
+### Airco: verwarmen en koelen splitsen
+
+Kies bij het apparaat, onder **Verwarmen en koelen splitsen met**, alle
+binnenunits die op dezelfde meter zitten. Dit is optioneel; zonder keuze is de
+airco een gewoon apparaat.
+
+- Staat er een binnenunit op verwarmen, dan telt het verbruik als verwarmen. Koelen en drogen tellen als koelen; staat alles uit of op ventileren, dan is het stand-by.
+- Op automatisch is splitsen alleen mogelijk als de airco meldt of hij verwarmt of koelt.
+- Splitsen kan zover Home Assistant de standen nog kent, standaard 10 dagen terug. Daarna bewaart Energiepilot ze zelf. Ouder verbruik heet *niet gesplitst*.
+- De tegel en de grafiek **Warmte en koude** tellen de airco mee, zonder de vaste kosten van de stadsverwarming; die staan in de tabel. De kosten van de airco zitten ook in **Kosten stroom**; tel de twee tegels dus niet bij elkaar op.
 
 ### Jaarafrekening
 

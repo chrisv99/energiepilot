@@ -32,6 +32,7 @@ from .const import (
     PRIJS,
     STANDAARD_MAX,
     SUB_APPARAAT,
+    UNITS,
     ZON,
     ZON_VERMOGEN,
 )
@@ -92,6 +93,9 @@ APPARAAT_SCHEMA = vol.Schema(
         vol.Required("naam"): sel.TextSelector(),
         vol.Required("entiteit"): _meter,
         vol.Required(MAX_APPARAAT, default=STANDAARD_MAX[MAX_APPARAAT]): _kw,
+        vol.Optional(UNITS): sel.EntitySelector(
+            sel.EntitySelectorConfig(domain="climate", multiple=True)
+        ),
     }
 )
 

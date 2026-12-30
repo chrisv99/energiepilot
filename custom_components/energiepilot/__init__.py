@@ -36,10 +36,12 @@ from .const import (
     PAUZE,
     PRIJS,
     STANDAARD_MAX,
+    UNITS,
     ZON,
     ZON_VERMOGEN,
 )
 from .historie import async_neem_over as neem_historie_over
+from .klimaat import async_volg as volg_klimaat
 from .meetdienst import Meetdienst, Meter
 from .opslag import Database, Gesloten, TeNieuw
 from .thermostaat import async_volg as volg_thermostaat
@@ -50,6 +52,8 @@ _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
+# Elke vijf minuten, en vlak na het begin van een kwartier.
+KLIMAAT_MINUTEN = [m for m in range(60) if m % 5 == 0 or m % 15 == 1]
 
 type EnergiepilotEntry = ConfigEntry[Meetdienst]
 
@@ -92,6 +96,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
     try:
         await hass.async_add_executor_job(db.open)
         await dienst.async_laad()
+        await hass.async_add_executor_job(
+            db.zet_klimaat,
+            {
+                s.title: s.data[UNITS]
+                for s in entry.subentries.values()
+                if s.data.get(UNITS)
+            },
+        )
     except TeNieuw as fout:
         raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="te_nieuw"
@@ -152,6 +164,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
         entry.async_on_unload(
             async_track_time_change(hass, tot_sluiting(kijk_terug), minute=7, second=30)
         )
+        entry.async_on_unload(
+            async_track_time_change(
+                hass, tot_sluiting(klimaat), minute=KLIMAAT_MINUTEN, second=10
+            )
+        )
         entry.async_create_background_task(
             hass, tot_sluiting(historie)(), "energiepilot historie"
         )
@@ -173,6 +190,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
         except Exception:
             _LOGGER.exception("Verwarmtijd van de thermostaat lezen is mislukt")
 
+    async def klimaat(_arg: Any = None) -> None:
+        if not dienst.actief or hass.data.get(PAUZE):
+            return
+        try:
+            await volg_klimaat(hass, db)
+        except Gesloten:
+            raise
+        except Exception:
+            _LOGGER.exception("Standen van de airco lezen is mislukt")
+
     async def kijk_terug(nu: datetime) -> None:
         # Eén keer per dag alles, voor uren die pas veel later zijn aangevuld.
         await warmte(dt_util.as_local(nu).hour == 3)
@@ -182,6 +209,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
 
     async def historie(_arg: None) -> None:
         await warmte(True)
+        await klimaat()
         try:
             await neem_historie_over(hass, dienst, entry.data.get(HISTORIE_VANAF))
         except Gesloten:
@@ -241,14 +269,16 @@ def _volg_hernoemen(hass: HomeAssistant, entry: ConfigEntry, db: Database) -> No
             return
 
         data = {k: om(v) for k, v in entry.data.items()}
-        subs = [s for s in entry.subentries.values() if s.data["entiteit"] == oud]
+        subs = [
+            (s, d)
+            for s in entry.subentries.values()
+            if (d := {k: om(v) for k, v in s.data.items()}) != dict(s.data)
+        ]
         if data == dict(entry.data) and not subs:
             return
         await hass.async_add_executor_job(db.hernoem_bron, oud, nieuw)
-        for s in subs:
-            hass.config_entries.async_update_subentry(
-                entry, s, data={**s.data, "entiteit": nieuw}
-            )
+        for s, d in subs:
+            hass.config_entries.async_update_subentry(entry, s, data=d)
         hass.config_entries.async_update_entry(entry, data=data)
 
     entry.async_on_unload(
