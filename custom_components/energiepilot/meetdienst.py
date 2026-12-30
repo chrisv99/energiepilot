@@ -21,6 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from . import bronnen
 from .const import (
+    APPARAAT,
     DOMAIN,
     GEEN_WAARDE_S,
     LADEN,
@@ -34,7 +35,7 @@ from .const import (
 )
 from .historie import lees
 from .kern.controle import Meterstaat, Uitkomst, verwerk
-from .kern.historie import Historie, Reeks, stilgevallen
+from .kern.historie import Historie, Reeks, herzien, stilgevallen
 from .kern.meten import KWARTIER_S, bewezen_zon, daglicht, verdeel
 from .opslag import Database, Schrijf
 
@@ -126,6 +127,9 @@ class Meetdienst:
         def reken() -> list[Schrijf]:
             uit = []
             for m in self.meters:
+                if (i := self._herzien(m, reeksen[m.id])) is not None:
+                    _LOGGER.info("Historie van %s is veranderd, opnieuw", m.naam)
+                    m.staat = self.db.knip(m.id, reeksen[m.id], i)
                 s = m.staat
                 regel = Schrijf(m.id, s, overgenomen=True)
                 for i, (ts, stand) in enumerate(reeksen[m.id]):
@@ -141,6 +145,30 @@ class Meetdienst:
             self._zet_klaar(regel)
         await self.async_schrijf()
 
+    def _herzien(self, m: Meter, reeks: Reeks) -> int | None:
+        """Alleen bij apparaten: hun teller kan achteraf gevuld worden."""
+        if m.rol != APPARAAT or not reeks:
+            return None
+        reeks = [r for r in reeks if r[0] > m.ondergrens]
+        return herzien(self.db.standen(m.id, reeks[0][0]), reeks) if reeks else None
+
+    async def async_historie_veranderd(self) -> bool:
+        """Heeft Home Assistant intussen andere historie van een apparaat?"""
+        nu = dt_util.utcnow()
+        grens = nu - timedelta(days=OVERNEMEN_DAGEN)
+        for m in self.meters:
+            if m.rol != APPARAAT:
+                continue
+            reeks = await get_instance(self.hass).async_add_executor_job(
+                lees, self.hass, m.entiteit, grens, nu, "5minute"
+            )
+            if (
+                await self.hass.async_add_executor_job(self._herzien, m, reeks)
+                is not None
+            ):
+                return True
+        return False
+
     async def async_zet_historie(
         self, meter: int, h: Historie | None, voortgang: dict
     ) -> None:
@@ -154,6 +182,8 @@ class Meetdienst:
 
     # ── meten ──
     async def async_minuut(self, nu: datetime) -> None:
+        if not self.actief:  # wordt net afgesloten; de volgende start vult aan
+            return
         self.meet(nu.timestamp(), nu.minute % 5 == 0)
         if nu.minute % 15 == 0:
             self._meet_prijzen()
@@ -258,7 +288,7 @@ class Meetdienst:
                 _LOGGER.debug("Wekelijkse kopie gemaakt")
 
         async with self._slot:
-            if self.hass.data.get(PAUZE):
+            if not self.actief or self.hass.data.get(PAUZE):
                 return
             try:
                 await self.hass.async_add_executor_job(onderhoud)

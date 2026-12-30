@@ -59,7 +59,7 @@ maand, dag, uur of kwartier.
 
 ## Dashboard
 
-- Jaar, maand en dag; tik of klik op een staaf om in te zoomen. Een dag is te zien in kwartieren, uren of dagdelen.
+- Jaar, maand en dag; tik of klik op een staaf om in te zoomen. Een dag is te zien in kwartieren, uren of dagdelen. Klik op de datum om direct een andere dag, maand of jaar te kiezen.
 - Tegels met kosten, bespaard door batterij, verbruik, van het net, teruglevering, zonopwek en batterij in en uit.
 - Uitklapbaar een tabel met alle waarden, bij een dag per dagdeel.
 - Grafiek met eigen zon, batterij en net; wat geschat is, is gearceerd.
@@ -82,6 +82,7 @@ kWh te zien.
 - **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.
 - **Salderen** (tot 2027) wordt verrekend vanaf het begin van het contract, per contractjaar. Dat is de begindatum van de periode, of een ingevulde dag en maand als de prijs tijdens het contract wijzigde. Bij meer tarieven valt teruglevering eerst weg tegen afname in hetzelfde tarief; een overschot gaat naar verhouding af van de afname in de andere tarieven. Dag- en maandbedragen zijn dan een benadering.
 - **Dynamisch:** beursprijzen worden bewaard vanaf de installatie. Voor eerdere dagen is er geen prijs, en dat staat erbij.
+- Een nieuw apparaat begint met de historie die Home Assistant van die sensor heeft. Komt daar later oudere historie bij (tot ongeveer tien dagen terug), dan volgt Energiepilot binnen een uur.
 - Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
 
 Alleen een beheerder kan tarieven en standen wijzigen.

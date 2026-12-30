@@ -13,6 +13,7 @@ from homeassistant.components.recorder.util import session_scope
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from sqlalchemy import select
 
 from custom_components.energiepilot import backup
 from custom_components.energiepilot.const import PAUZE
@@ -145,3 +146,105 @@ async def test_actie(hass, huis) -> None:
     assert len(v) == 24
     with pytest.raises(ServiceValidationError):
         await haal(van="2027-01-10", tot="2027-01-09")
+
+
+@pytest.mark.parametrize("gevuld", [24, 12])
+async def test_teller_achteraf_gevuld(hass, huis, gevuld) -> None:
+    """Een apparaatteller op 0 krijgt later alsnog historie in Home Assistant."""
+    await vul(hass, {**STANDAARD, "was": (0.0, 0, 1, "kWh")})
+    await huis.start()
+    huis.zet("was", 0)
+    sub = hass.config_entries.subentries
+    r = await sub.async_init(
+        (huis.entry.entry_id, "apparaat"), context={"source": "user"}
+    )
+    await sub.async_configure(
+        r["flow_id"], {"naam": "Was", "entiteit": "sensor.was", "max_apparaat": 5}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    voor = await som(huis)
+    assert voor["apparaat"] == 0
+
+    nu = T0.timestamp()
+
+    def stand(ts) -> float:
+        return round(max(0.0, (gevuld - (nu - ts) / 300) * 0.1), 3)
+
+    def schrijf() -> None:
+        with session_scope(hass=hass) as s:
+            meta = s.execute(
+                select(StatisticsMeta.id).where(
+                    StatisticsMeta.statistic_id == "sensor.was"
+                )
+            ).scalar_one()
+            for tabel, stap in ((Statistics, 3600), (StatisticsShortTerm, 300)):
+                for rij in s.query(tabel).filter(tabel.metadata_id == meta):
+                    rij.state = stand(rij.start_ts + stap)
+
+    await get_instance(hass).async_add_executor_job(schrijf)
+    huis.zet("was", stand(nu))
+    dienst = huis.dienst
+    await huis.loop(9)
+    assert huis.dienst is not dienst  # opnieuw geladen
+    na = await som(huis)
+    assert na["apparaat"] == pytest.approx(gevuld * 0.1)
+    assert na["net_in"] == pytest.approx(voor["net_in"])
+    rijen = await huis.verbruik()
+    assert rijen["apparaat", -1]["hoeveelheid"] == pytest.approx(0.3)
+    assert not await huis.dienst.async_historie_veranderd()
+
+
+async def test_opnieuw_toegevoegd_na_vullen(hass, huis) -> None:
+    """Weggehaald, teller gevuld, opnieuw toegevoegd: de oude nullen gaan weg."""
+    await vul(hass, {**STANDAARD, "was": (0.0, 0, 1, "kWh")})
+    await huis.start()
+    huis.zet("was", 0)
+    sub = hass.config_entries.subentries
+
+    async def voeg_toe() -> None:
+        r = await sub.async_init(
+            (huis.entry.entry_id, "apparaat"), context={"source": "user"}
+        )
+        await sub.async_configure(
+            r["flow_id"],
+            {"naam": "Was", "entiteit": "sensor.was", "max_apparaat": 5},
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    await voeg_toe()
+    await huis.loop(3)
+    (sid,) = huis.entry.subentries
+    hass.config_entries.async_remove_subentry(huis.entry, sid)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    nu = T0.timestamp()
+
+    def schrijf() -> None:
+        with session_scope(hass=hass) as s:
+            meta = s.execute(
+                select(StatisticsMeta.id).where(
+                    StatisticsMeta.statistic_id == "sensor.was"
+                )
+            ).scalar_one()
+            for tabel, stap in ((Statistics, 3600), (StatisticsShortTerm, 300)):
+                for rij in s.query(tabel).filter(tabel.metadata_id == meta):
+                    na = (rij.start_ts + stap - (nu - 5400)) / 300
+                    rij.state = round(min(1.0, max(0.0, na * 0.1)), 3)
+
+    await get_instance(hass).async_add_executor_job(schrijf)
+    huis.zet("was", 1.0)
+    # Zoals de vorige versie het deed: zonder te zien dat er iets veranderd is.
+    with patch.object(type(huis.dienst), "_herzien", return_value=None):
+        await voeg_toe()
+        assert (await som(huis))["apparaat"] == 0
+        await huis.loop(20)
+    await hass.config_entries.async_reload(huis.entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (await som(huis))["apparaat"] == pytest.approx(1.0)
+    rijen = await huis.verbruik()
+    assert {
+        k: r["hoeveelheid"]
+        for (rol, k), r in rijen.items()
+        if rol == "apparaat" and r["hoeveelheid"]
+    } == pytest.approx({-6: 0.3, -5: 0.3, -4: 0.3, -3: 0.1})
+    assert not await huis.dienst.async_historie_veranderd()

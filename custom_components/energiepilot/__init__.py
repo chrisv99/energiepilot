@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 from pathlib import Path
 import sqlite3
@@ -30,6 +31,7 @@ from .const import (
     NET_IN,
     NET_UIT,
     ONTLADEN,
+    PAUZE,
     PRIJS,
     STANDAARD_MAX,
     ZON,
@@ -121,7 +123,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergiepilotEntry) -> bo
             )
         )
 
+        entry.async_on_unload(
+            async_track_time_change(hass, kijk_terug, minute=7, second=30)
+        )
         entry.async_create_background_task(hass, historie(), "energiepilot historie")
+
+    async def kijk_terug(_nu: datetime) -> None:
+        # Bij het opnieuw laden wordt de nieuwe historie overgenomen.
+        if not hass.data.get(PAUZE) and await dienst.async_historie_veranderd():
+            hass.config_entries.async_schedule_reload(entry.entry_id)
 
     async def historie() -> None:
         try:

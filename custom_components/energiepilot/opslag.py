@@ -22,7 +22,7 @@ import threading
 from typing import Any
 
 from .kern.controle import Afwijking, Meterstaat
-from .kern.historie import Historie
+from .kern.historie import Historie, Reeks
 from .kern.meten import KWARTIER_S, UUR_S, Blok
 
 _LOGGER = logging.getLogger(__name__)
@@ -380,6 +380,67 @@ class Database:
                 "SELECT staat FROM meter WHERE id = ?", (meter,)
             ).fetchone()
         return Meterstaat.uit_dict(json.loads(rij[0]) if rij and rij[0] else None)
+
+    def standen(self, meter: int, van: float) -> list[tuple[int, float]]:
+        with self._slot:
+            return self.db.execute(
+                "SELECT ts, stand FROM stand WHERE meter = ? AND ts >= ? ORDER BY ts",
+                (meter, int(van)),
+            ).fetchall()
+
+    def knip(self, meter: int, reeks: Reeks, i: int) -> Meterstaat:
+        """Vergeet de metingen vanaf waar de historie veranderd is (`reeks[i]`).
+
+        Wat ervoor ligt blijft staan. Geeft de meterstaat om vandaar opnieuw te
+        tellen; lag alles anders, dan is die leeg en worden de uren opnieuw
+        overgenomen.
+        """
+        with self._transactie() as db:
+            eerste = db.execute(
+                "SELECT min(ts) FROM stand WHERE meter = ?", (meter,)
+            ).fetchone()[0]
+            hele = [r for r in reeks if r[0] % KWARTIER_S == 0 and r[0] > eerste]
+            # De laatste kwartiergrens van voor de verandering.
+            ervoor = [r for r in hele if r[0] < reeks[i][0]]
+            if ervoor:
+                anker = ervoor[-1]
+            elif hele and eerste < reeks[0][0]:
+                anker = hele[0]
+            else:
+                anker = None
+            staat = Meterstaat()
+            vanaf = 0
+            if anker:
+                vanaf = int(anker[0])
+                staat = Meterstaat(ts=anker[0], stand=anker[1], gewijzigd=anker[0])
+            else:
+                rij = db.execute(
+                    "SELECT historie FROM meter WHERE id = ?", (meter,)
+                ).fetchone()
+                oud = json.loads(rij[0]) if rij[0] else {}
+                houd = {k: v for k, v in oud.items() if k == "ondergrens"}
+                db.execute(
+                    "UPDATE meter SET historie = ? WHERE id = ?",
+                    (json.dumps(houd) if houd else None, meter),
+                )
+            db.execute(
+                "DELETE FROM verbruik WHERE meter = ? AND duur = ? AND start >= ?",
+                (meter, KWARTIER_S, vanaf),
+            )
+            # Ook de oude standen net voor het anker, anders lijkt het elk uur
+            # opnieuw veranderd.
+            db.execute(
+                "DELETE FROM stand WHERE meter = ? AND ts >= ?",
+                (meter, min(vanaf + 1, int(reeks[i][0]))),
+            )
+            db.execute(
+                "DELETE FROM afwijking WHERE meter = ? AND tot > ?", (meter, vanaf)
+            )
+            db.execute(
+                "UPDATE meter SET staat = ? WHERE id = ?",
+                (json.dumps(staat.naar_dict()), meter),
+            )
+        return staat
 
     # ── schrijven ──
     def schrijf(

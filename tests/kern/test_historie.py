@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from custom_components.energiepilot.kern.controle import OVERLOOP_KWH
-from custom_components.energiepilot.kern.historie import reken, stilgevallen
+from custom_components.energiepilot.kern.historie import herzien, reken, stilgevallen
 from custom_components.energiepilot.kern.meten import daglicht
 
 REEKSEN = json.loads(
@@ -68,3 +68,17 @@ def test_home_assistant_stond_uit() -> None:
     assert [b.kwh for _, b in sorted(h.uren.items())] == pytest.approx([1, 1, 1, 1, 1])
     a = reken(app, app[-1], 10, stil=stil)
     assert a.uren[T0 + 4 * 3600].kwh == pytest.approx(1)
+
+
+def test_herzien() -> None:
+    nul = [(T0 + i * 300, 0.0) for i in range(12)]
+    vol = [(t, 0.0 if i < 4 else 1.5) for i, (t, _) in enumerate(nul)]
+    assert herzien(nul, nul) is None
+    # Bij de sprong zelf telt de buurman nog mee.
+    assert herzien(nul, vol) == 5
+    # Een meter die net op de grens verspringt, of een enkele uitschieter.
+    assert (
+        herzien(vol[1:], [(t, vol[max(i - 1, 0)][1]) for i, (t, _) in enumerate(vol)])
+        is None
+    )
+    assert herzien([], vol) is None

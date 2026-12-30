@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 (30 december 2026)
+
+- Krijgt de teller van een apparaat achteraf historie in Home Assistant, dan neemt Energiepilot die vanzelf over
+- Klik op de datum, de maand of het jaar om er direct een te kiezen
+- Aanraakscherm: schuif met je vinger langs de staven; een tweede tik, het kruisje, scrollen of ernaast tikken sluit de popup
+- Jaar: grafiek met het verbruik van de stadsverwarming in GJ
+- Knoppen in dezelfde stijl als de grafieken en netjes uitgelijnd
+- Bedragen in de tegels in de gewone tekstkleur; legenda bij de batterij: Bespaard en Gekost
+- Een meting die precies tijdens het herladen viel, gaf een foutmelding in het logboek
+
 ## 0.5.0 (30 december 2026)
 
 - Nieuwe tariefsoort: vast met eigen tijdblokken, met per blok de uren, de dagen, de periode van het jaar en de prijs

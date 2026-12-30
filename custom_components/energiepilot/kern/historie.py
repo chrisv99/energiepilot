@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from .controle import Afwijking, Meterstaat, verwerk
+from .controle import MARGE_KWH, Afwijking, Meterstaat, verwerk
 from .meten import KWARTIER_S, UUR_S, Blok, Gewicht, verdeel
 
 Reeks = Sequence[tuple[float, float]]  # (tijdstip, stand)
@@ -34,6 +34,24 @@ def stilgevallen(reeksen: Iterable[Reeks], net: Reeks) -> set[float]:
 
     levend = set().union(*(beweegt(r) for r in reeksen))
     return {ts for ts, _ in net[1:]} - levend
+
+
+def herzien(eigen: Reeks, nu: Reeks) -> int | None:
+    """Index in `nu` vanaf waar de historie later is veranderd, of None.
+
+    `eigen` zijn de standen zoals wij ze zelf zagen, `nu` wat Home Assistant er
+    nu van zegt. Een apparaatteller kan achteraf met terugwerkende kracht gevuld
+    zijn. Eén stand mag afwijken: een meter die net op de grens verspringt.
+    """
+    gezien = {int(ts): stand for ts, stand in eigen}
+    anders = []
+    for i, (ts, stand) in enumerate(nu):
+        if (zelf := gezien.get(int(ts))) is None:
+            continue
+        buren = [r[1] for r in nu[max(i - 1, 0) : i + 2]] + [stand]
+        if not min(buren) - MARGE_KWH <= zelf <= max(buren) + MARGE_KWH:
+            anders.append(i)
+    return anders[0] if len(anders) >= 3 else None
 
 
 def _tel_op(doel: dict[int, Blok], start: int, b: Blok) -> None:

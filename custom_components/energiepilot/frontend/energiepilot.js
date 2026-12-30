@@ -12,7 +12,7 @@ const MAANDEN = "januari februari maart april mei juni juli augustus september o
 const DAGEN = "zo ma di wo do vr za".split(" ");
 
 const getal = (v, n = 1) => v.toLocaleString("nl-NL", { minimumFractionDigits: n, maximumFractionDigits: n });
-const kwh = (v) => `${getal(v, Math.abs(v) < 10 ? 2 : 1)} kWh`;
+const kwh = (v) => `${getal(v, Math.abs(v) < 10 ? 2 : Math.abs(v) < 1000 ? 1 : 0)} kWh`;
 const euro = (v, n = 2) => `${v < -0.0049 ? "−" : ""}€ ${getal(Math.abs(v) < 0.005 && n === 2 ? 0 : Math.abs(v), n)}`;
 const som_van = (rij, k) => rij.reduce((s, x) => s + (x?.[k] || 0), 0);
 const datum = (t) => (t ? t.split("-").reverse().join("-") : "");
@@ -33,9 +33,6 @@ const TEGEL = {
   laden: "#378ADD",
   ontladen: "var(--green-color, #4caf50)",
 };
-// Een bedrag is groen als het geld oplevert en rood als het geld kost.
-const geldkleur = (v) => (v > 0.0049 ? KLEUR.opbrengst : v < -0.0049 ? KLEUR.verlies : "");
-
 // Velden van de formulieren: [naam, label, soort].
 const STROOM = {
   vast: [["prijs", "Prijs per kWh", "getal"]],
@@ -124,12 +121,23 @@ class EnergiepilotCard extends HTMLElement {
       this._teken();
     });
     this._breedte.observe(this);
+    // Ergens anders tikken of scrollen sluit een popup.
+    this._sluit = (e) => {
+      const pad = e.composedPath?.() || [];
+      if (pad.some((el) => el.classList?.contains("grafiek") && el.querySelector(".popup:not([hidden])"))) return;
+      this.shadowRoot?.querySelectorAll(".popup").forEach((p) => (p.hidden = true));
+    };
+    this._sluitAlles = () => this.shadowRoot?.querySelectorAll(".popup.tik").forEach((p) => (p.hidden = true));
+    window.addEventListener("pointerdown", this._sluit, true);
+    window.addEventListener("scroll", this._sluitAlles, { capture: true, passive: true });
     // Vandaag groeit door.
     this._timer = setInterval(() => this._hass && this._tab === "overzicht" && this._laad(), 5 * 60 * 1000);
   }
 
   disconnectedCallback() {
     this._breedte?.disconnect();
+    window.removeEventListener("pointerdown", this._sluit, true);
+    window.removeEventListener("scroll", this._sluitAlles, true);
     clearInterval(this._timer);
   }
 
@@ -188,6 +196,25 @@ class EnergiepilotCard extends HTMLElement {
     return `<button data-a="${actie}" class="${aan ? "aan" : ""}" ${uit ? "disabled" : ""} ${label ? `aria-label="${label}"` : ""}>${tekst}</button>`;
   }
 
+  // De titel is zelf de kiezer: het veld van de browser ligt er onzichtbaar op.
+  _kiezer(begin, vandaag) {
+    const tekst = titel(this._zicht, this._datum);
+    const laatste = iso(vandaag), eerste = begin ? iso(begin) : "";
+    let veld;
+    if (this._zicht === "dag")
+      veld = `<input type="date" data-kies aria-label="Kies een dag" value="${iso(this._datum)}" min="${eerste}" max="${laatste}">`;
+    else {
+      const nu = this._datum, van = begin || nu, opties = [];
+      const jaar = this._zicht === "jaar";
+      for (let d = new Date(vandaag.getFullYear(), jaar ? 0 : vandaag.getMonth(), 1); d >= new Date(van.getFullYear(), jaar ? 0 : van.getMonth(), 1);
+        d = jaar ? new Date(d.getFullYear() - 1, 0, 1) : new Date(d.getFullYear(), d.getMonth() - 1, 1))
+        opties.push(d);
+      const zelfde = (d) => d.getFullYear() === nu.getFullYear() && (jaar || d.getMonth() === nu.getMonth());
+      veld = `<select data-kies aria-label="Kies een ${this._zicht}">${opties.map((d) => `<option value="${iso(d)}" ${zelfde(d) ? "selected" : ""}>${titel(this._zicht, d)}</option>`).join("")}</select>`;
+    }
+    return `<span class="titel">${tekst}<ha-icon icon="mdi:menu-down"></ha-icon>${veld}</span>`;
+  }
+
   _teken() {
     if (!this.shadowRoot || !this.clientWidth) return;
     const data = this._data;
@@ -198,9 +225,9 @@ class EnergiepilotCard extends HTMLElement {
       .map(([t, n]) => this._knop(`t:${t}`, n, t === this._tab)).join("")}</nav>`;
 
     const balk = this._tab !== "overzicht" ? "" : `<div class="balk">
-      <div class="groep"><ha-icon icon="mdi:chart-bar"></ha-icon>
+      <div class="groep">
         ${this._knop("vorige", "‹", false, begin && van <= begin, "Vorige periode")}
-        <span class="titel">${titel(this._zicht, this._datum)}</span>
+        ${this._kiezer(begin, vandaag)}
         ${this._knop("volgende", "›", false, tot >= vandaag, "Volgende periode")}
       </div>
       <div class="groep">
@@ -225,6 +252,23 @@ class EnergiepilotCard extends HTMLElement {
     this.shadowRoot.querySelectorAll("button[data-a]").forEach((b) => {
       b.onclick = () => this._doe(b.dataset.a);
     });
+    const kies = this.shadowRoot.querySelector("[data-kies]");
+    if (kies) {
+      kies.onclick = () => {
+        try {
+          if (kies.type === "date") kies.showPicker?.();
+        } catch {
+          // Oudere browsers openen de kalender zelf bij het tikken.
+        }
+      };
+      kies.onchange = () => {
+        const d = new Date(`${kies.value}T00:00`);
+        // Tijdens het typen is de datum nog niet af.
+        if (Number.isNaN(d.getTime()) || (kies.min && kies.value < kies.min) || (kies.max && kies.value > kies.max)) return;
+        this._datum = d;
+        this._laad();
+      };
+    }
     this.shadowRoot.querySelectorAll("[data-veld]").forEach((el) => {
       el.oninput = el.onchange = () => {
         const waarde = el.type === "checkbox" ? el.checked : el.value;
@@ -438,9 +482,9 @@ class EnergiepilotCard extends HTMLElement {
     const totaal = som_van(geld, "totaal") + extra.vast - extra.vermindering;
     const bespaard = som_van(geld, "bespaard");
     const tegels = [
-      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten", geldkleur(-totaal)],
-      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij", geldkleur(bespaard)],
-      warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`, geldkleur(-som_van(warm, "totaal"))],
+      geld.length && ["Kosten stroom", euro(totaal), totaal < 0 ? "opbrengst" : "met vaste kosten"],
+      geld.length && batterij && ["Bespaard door batterij", euro(bespaard), "vergeleken met geen batterij"],
+      warm.length && ["Kosten warmte", euro(som_van(warm, "totaal")), `${getal(som_van(warm, "gj"), 2)} GJ`],
       data.meters.length && ["Verbruik", kwh(som.verbruik || 0), `${deel((som.verbruik || 0) - (som.net_in || 0), som.verbruik)}% niet uit het net`, TEGEL.verbruik],
       rollen.has("net_in") && ["Van het net", kwh(som.net_in || 0), "ingekocht", TEGEL.net_in],
       rollen.has("net_uit") && ["Teruglevering", kwh(som.net_uit || 0), "naar het net", TEGEL.net_uit],
@@ -509,12 +553,20 @@ class EnergiepilotCard extends HTMLElement {
             van: b.van,
             delen: [[b.k?.bespaard || 0, (b.k?.bespaard || 0) < 0 ? KLEUR.verlies : KLEUR.opbrengst]],
             popup: () => `<strong>${tijd(b)}</strong>${b.k?.bespaard === undefined ? rij("Bespaard", "onbekend") : `${rij("Zonder batterij", euro(b.k.zonder))}${rij("Met batterij", euro(b.k.met))}
-              <div class="totaal"><span>Bespaard</span><b>${euro(b.k.bespaard)}</b></div>`}`,
+              <div class="totaal"><span>${b.k.bespaard < -0.0049 ? "Gekost" : "Bespaard"}</span><b>${euro(Math.abs(b.k.bespaard))}</b></div>`}`,
           })),
-        }), vak("Bespaart", KLEUR.opbrengst) + vak("Kost", KLEUR.verlies));
+        }), vak("Bespaard", KLEUR.opbrengst) + vak("Gekost", KLEUR.verlies));
     }
 
-    if (warm.length && this._zicht === "jaar")
+    if (warm.length && this._zicht === "jaar") {
+      uit += figuur("Verbruik stadsverwarming", "", this._grafiek({
+        eenheid: "GJ", per, hoog: 180,
+        punten: blokken.map((b) => ({
+          van: b.van, geschat: b.h?.geschat,
+          delen: [[b.h?.gj || 0, KLEUR.warmte]],
+          popup: () => `<strong>${tijd(b)}</strong>${rij("Verbruik", b.h ? `${getal(b.h.gj, 2)} GJ` : "geen gegevens")}`,
+        })),
+      }), warm.some((h) => h.geschat) ? `<span><i class="arcering"></i>Deels geschat</span>` : "");
       uit += figuur("Kosten stadsverwarming", "", this._grafiek({
         eenheid: "€", per, hoog: 180,
         punten: blokken.map((b) => ({
@@ -524,6 +576,7 @@ class EnergiepilotCard extends HTMLElement {
             <div class="totaal"><span>Totaal</span><b>${euro(b.h.totaal)}</b></div>`}`,
         })),
       }), vak("Verbruik", KLEUR.warmte) + vak("Vaste kosten", KLEUR.vast));
+    }
 
     const apparaten = data.meters.filter((m) => m.rol === "apparaat");
     const kosten = {};
@@ -591,7 +644,7 @@ class EnergiepilotCard extends HTMLElement {
     const kant = (p, r) => p.delen.reduce((s, [v]) => s + (v * r > 0 ? v * r : 0), 0);
     const op = Math.max(0, ...punten.map((p) => kant(p, 1)));
     const neer = Math.max(0, ...punten.map((p) => kant(p, -1)));
-    const stap = schaal(Math.max(op + neer, eenheid === "kWh" ? 0.1 : 0.02));
+    const stap = schaal(Math.max(op + neer, eenheid === "€" ? 0.02 : 0.1));
     const top = Math.max(1, Math.ceil(op / stap)) * stap;
     const bodem = Math.ceil(neer / stap) * stap;
     const y = (v) => boven + ((top - v) / (top + bodem)) * (hoog - boven - onder);
@@ -652,22 +705,61 @@ class EnergiepilotCard extends HTMLElement {
       const i = Number(el.dataset.i);
       this._kies = i;
       this.shadowRoot.querySelectorAll(".popup").forEach((p) => (p.hidden = true));
-      popup.innerHTML = punten[i].popup() + (aanraken && zoombaar ? this._knop("zoom", "Inzoomen") : "");
+      popup.innerHTML = (aanraken ? this._knop("dicht", "×", false, false, "Sluiten") : "") + punten[i].popup() + (aanraken && zoombaar ? this._knop("zoom", "Inzoomen") : "");
       popup.hidden = false;
       popup.classList.toggle("tik", aanraken);
       const vak = popup.parentElement.clientWidth;
       const links = el.x.baseVal.value + el.width.baseVal.value + 6;
       popup.style.left = `${links + popup.offsetWidth > vak ? Math.max(0, el.x.baseVal.value - popup.offsetWidth - 6) : links}px`;
-      const knop = popup.querySelector("button");
+      const knop = popup.querySelector('[data-a="zoom"]');
       if (knop) knop.onclick = () => this._doe("zoom");
+      const dicht = popup.querySelector('[data-a="dicht"]');
+      if (dicht) dicht.onclick = () => (popup.hidden = true);
     };
-    svg.querySelectorAll(".raak").forEach((el) => {
+    const raken = [...svg.querySelectorAll(".raak")];
+    raken.forEach((el) => {
       el.onpointerenter = (e) => e.pointerType === "mouse" && toon(el, false);
-      el.onpointerup = (e) => {
-        if (e.pointerType !== "mouse") toon(el, true);
-        else if (zoombaar) this._zoom(Number(el.dataset.i));
+      el.onclick = () => {
+        if (!vinger && zoombaar) this._zoom(Number(el.dataset.i));
       };
     });
+    // Met een vinger: tik voor de popup, tik nog eens op dezelfde staaf om hem
+    // te sluiten, en schuif opzij om langs de staven te gaan. Op en neer
+    // blijft scrollen; de browser breekt het gebaar dan zelf af.
+    let vinger = null;
+    const onder = (x) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((x - r.left) / r.width) * svg.width.baseVal.value;
+      const eerste = raken[0].x.baseVal.value, breed = raken[0].width.baseVal.value;
+      return raken[Math.min(raken.length - 1, Math.max(0, Math.floor((px - eerste) / breed)))];
+    };
+    svg.onpointerdown = (e) => {
+      if (e.pointerType === "mouse") {
+        vinger = null;
+        return;
+      }
+      vinger = { x: e.clientX, open: popup.hidden ? null : this._kies, schuift: false };
+    };
+    svg.onpointermove = (e) => {
+      if (e.pointerType === "mouse" || !vinger || vinger.klaar) return;
+      if (!vinger.schuift && Math.abs(e.clientX - vinger.x) < 8) return;
+      if (!vinger.schuift) svg.setPointerCapture?.(e.pointerId);
+      vinger.schuift = true;
+      const el = onder(e.clientX);
+      if (popup.hidden || Number(el.dataset.i) !== this._kies) toon(el, true);
+    };
+    svg.onpointerup = (e) => {
+      if (e.pointerType === "mouse" || !vinger) return;
+      const el = onder(e.clientX);
+      if (!vinger.schuift) {
+        if (vinger.open === Number(el.dataset.i)) popup.hidden = true;
+        else toon(el, true);
+      }
+      vinger.klaar = true;
+    };
+    svg.onpointercancel = () => {
+      if (vinger) vinger.klaar = true;
+    };
     svg.onpointerleave = (e) => {
       if (e.pointerType === "mouse") popup.hidden = true;
     };
@@ -689,7 +781,7 @@ const STIJL = `
   fieldset .velden { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); align-items: end; margin: 4px 0 8px; }
   legend { padding: 0 6px; font-weight: 500; }
   .fout { color: var(--error-color, #db4437); }
-  td button { padding: 2px 10px; margin-left: 4px; font-size: .85em; }
+  td button { height: 28px; padding: 0 10px; margin-left: 4px; font-size: .85em; }
   :host([smal]) .stapel, :host([smal]) .stapel tbody { display: block; width: 100%; }
   :host([smal]) .stapel thead, :host([smal]) .stapel .koprij { display: none; }
   :host([smal]) .stapel tr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--divider-color, #ddd); }
@@ -701,9 +793,19 @@ const STIJL = `
   .balk, .kop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
   .kop { margin-bottom: 8px; }
   .groep { display: flex; gap: 4px; align-items: center; }
-  .titel { min-width: 170px; text-align: center; font-size: 16px; font-weight: 500; }
-  button { font: inherit; color: var(--primary-text-color); background: var(--card-background-color, #fff);
-    border: 1px solid var(--divider-color, #ddd); border-radius: 18px; padding: 6px 14px; min-width: 36px; cursor: pointer; }
+  .titel { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 36px;
+    min-width: 200px; padding: 0 6px 0 14px; font-size: 16px; font-weight: 500; white-space: nowrap;
+    background: rgba(127,127,127,.06); border: 1px solid rgba(127,127,127,.25); border-radius: 18px; }
+  :host([smal]) .balk .groep { width: 100%; }
+  :host([smal]) .balk .titel { flex: 1; min-width: 0; }
+  :host([smal]) .balk .groep + .groep button, :host([smal]) nav button { flex: 1; padding: 0 6px; }
+  .titel:hover, button:not(.aan):not(:disabled):hover { background: rgba(127,127,127,.16); }
+  .titel:focus-within { border-color: var(--primary-color); }
+  .titel ha-icon { --mdc-icon-size: 20px; opacity: .7; }
+  .titel input, .titel select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; opacity: 0; cursor: pointer; }
+  button { font: inherit; line-height: 1; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 36px;
+    color: var(--primary-text-color); background: rgba(127,127,127,.06);
+    border: 1px solid rgba(127,127,127,.25); border-radius: 18px; padding: 0 14px; min-width: 36px; cursor: pointer; }
   button.aan { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   button:disabled { opacity: .4; cursor: default; }
   section { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
@@ -720,7 +822,7 @@ const STIJL = `
   .schuif { overflow-x: auto; }
   figure ha-icon { --mdc-icon-size: 18px; vertical-align: -3px; margin-right: 6px; color: var(--primary-color); }
   .grafiek { position: relative; }
-  svg { display: block; touch-action: pan-y; }
+  svg { display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .as { font-size: 11px; fill: var(--secondary-text-color); }
   .lijn { stroke: var(--divider-color, #ddd); stroke-width: 1; }
   .nul { stroke: var(--secondary-text-color); stroke-width: 1; }
@@ -731,10 +833,12 @@ const STIJL = `
     background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, #ddd);
     border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); pointer-events: none; }
   .popup.tik { pointer-events: auto; }
+  .popup.tik strong { display: block; padding-right: 28px; }
   .popup[hidden] { display: none; }
   .popup div { display: flex; justify-content: space-between; gap: 16px; margin-top: 3px; }
   .popup .totaal { border-top: 1px solid var(--divider-color, #ddd); padding-top: 3px; }
   .popup button { margin-top: 8px; width: 100%; }
+  .popup button[data-a="dicht"] { position: absolute; top: 0; right: 0; width: 36px; height: 32px; min-width: 0; margin: 0; padding: 0; font-size: 18px; border: 0; background: none; }
   .popup i, .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
   .legenda { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; font-size: 12px; margin-top: 8px; }
   .arcering { background: repeating-linear-gradient(45deg, var(--secondary-text-color) 0 2px, transparent 2px 4px); }
