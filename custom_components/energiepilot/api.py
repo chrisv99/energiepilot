@@ -20,8 +20,9 @@ import voluptuous as vol
 from .const import DOMAIN
 from .kern.kosten import Fout, controleer_tarief, controleer_warmte
 from .kern.reeks import PER, TeVeel
-from .opslag import Database
+from .opslag import Database, Gesloten
 from .rapport import rapport
+from .warmtebron import async_bronnen, async_haal
 
 MAP = Path(__file__).parent
 DASHBOARD = MAP / "dashboard.yaml"
@@ -43,6 +44,8 @@ async def _antwoord(hass: HomeAssistant, connection, msg, werk) -> None:
         return
     try:
         connection.send_result(msg["id"], await hass.async_add_executor_job(werk, db))
+    except Gesloten:  # laadt net opnieuw
+        connection.send_error(msg["id"], "niet_geladen", "Energiepilot is niet geladen")
     except TeVeel:
         connection.send_error(msg["id"], "periode", "De periode is te lang")
     except Fout as fout:
@@ -74,7 +77,12 @@ async def ws_reeks(hass, connection, msg) -> None:
 def _beheer(db: Database) -> dict[str, Any]:
     tz = dt_util.get_default_time_zone()
     standen, maanden = db.warmte()
+    koppeling = db.warmtebron()
+    for k in ("eerste", "laatste"):
+        if koppeling[k] is not None:
+            koppeling[k] = datetime.fromtimestamp(koppeling[k], tz).isoformat()
     return {
+        "koppeling": koppeling,
         "tarieven": db.tarieven(),
         "standen": [{"datum": d, "stand": s, "nieuw": n} for d, s, n in standen],
         "maanden": [{"maand": m, "gj": g} for m, g in maanden.items()],
@@ -160,6 +168,42 @@ async def ws_warmte_zet(hass, connection, msg) -> None:
     await _antwoord(hass, connection, msg, werk)
 
 
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/warmte_bronnen"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_warmte_bronnen(hass, connection, msg) -> None:
+    """Statistieken in GJ waaraan de stadsverwarming te koppelen is."""
+    connection.send_result(msg["id"], await async_bronnen(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/warmte_koppel",
+        vol.Required("bron"): vol.Any(None, str),
+        vol.Optional("wis", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_warmte_koppel(hass, connection, msg) -> None:
+    """Koppel een bron en neem meteen alles over, of stop de koppeling."""
+    if (db := _db(hass, connection, msg)) is None:
+        return
+    bron, naam = msg["bron"], ""
+    if bron:
+        namen = {b["id"]: b["naam"] for b in await async_bronnen(hass)}
+        if bron not in namen:
+            connection.send_error(msg["id"], "ongeldig", "Deze bron bestaat niet")
+            return
+        naam = namen[bron]
+    try:
+        await hass.async_add_executor_job(db.koppel_warmte, bron, naam, msg["wis"])
+        await async_haal(hass, db, alles=True)
+    except Gesloten:  # laadt net opnieuw; _antwoord meldt dat
+        pass
+    await _antwoord(hass, connection, msg, _beheer)
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/dashboard"})
 @websocket_api.async_response
 async def ws_dashboard(
@@ -179,6 +223,8 @@ def async_registreer_opdrachten(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_tarief_zet)
     websocket_api.async_register_command(hass, ws_tarief_wis)
     websocket_api.async_register_command(hass, ws_warmte_zet)
+    websocket_api.async_register_command(hass, ws_warmte_bronnen)
+    websocket_api.async_register_command(hass, ws_warmte_koppel)
     websocket_api.async_register_command(hass, ws_dashboard)
 
 

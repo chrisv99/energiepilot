@@ -53,8 +53,12 @@ def rapport(
 
     tarieven = db.tarieven()
     standen, maanden = db.warmte()
-    warm = kosten.warmte_per_dag(standen, maanden)
+    uren = db.warmte_uren()
+    bron = kosten.warmte_van_bron(uren, tz)
+    warm = kosten.warmte_per_dag(standen, maanden, bron)
     begin = min([d for d in (eerste_dag, min(warm, default=None)) if d], default=None)
+    if bron and (eerste_dag is None or min(bron) < eerste_dag):
+        uit["eerste"] = min(bron).isoformat()
     dagen = []
     if begin:
         d = max(van, begin)
@@ -79,10 +83,31 @@ def rapport(
             "vast": round(vast, 4),
             "vermindering": round(vermindering, 4),
         }
-    # Stadsverwarming heeft geen dagwaarden: alleen bij een jaar of maand.
     uit["warmte"] = (
-        kosten.warmte(warm, g, dagen, tarieven, tz) if per in ("maand", "dag") else None
+        kosten.warmte(warm, g, dagen, tarieven, tz, bron)
+        if per in ("maand", "dag")
+        else None
     )
+    # Een losse dag is er alleen met een gekoppelde bron; wat zelf is ingevoerd
+    # heeft geen dagwaarden.
+    uit["warmte_dag"], uit["warmte_uren"] = None, []
+    if van == tot and (b := bron.get(van)):
+        uit["warmte_dag"] = kosten.warmte(
+            warm, [g[0], g[-1]], [van], tarieven, tz, bron
+        )[0]
+        # Eén regel is een dagtotaal: Eneco heeft van vroeger geen uren.
+        if b.uren > 1:
+            uit["warmte_uren"] = [
+                {
+                    "van": datetime.fromtimestamp(ts, tz).isoformat(),
+                    "gj": round(gj, 4),
+                    "kosten": None
+                    if euro is None or b.kosten is None
+                    else round(euro, 4),
+                }
+                for ts, gj, euro, _ in uren
+                if g[0] <= ts < g[-1]
+            ]
     uit["prijzen"] = (
         kosten.prijsblokken(g[0], g[-1], tarieven, markt, tz)
         if van == tot and tarieven

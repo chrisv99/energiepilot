@@ -77,7 +77,7 @@ kWh te zien.
 
 - **Tarieven:** per periode voor stroom (vast, normaal en dal, eigen tijdblokken, of dynamisch) en stadsverwarming (per GJ), met vaste kosten, vermindering energiebelasting (per jaar, verrekend per dag) en terugleververgoeding. Een nieuwe periode sluit de vorige af.
 - **Tijdblokken:** voor vaste contracten met prijzen per dagdeel of seizoen. Per blok vul je de uren, de dagen (alle, maandag t/m vrijdag, weekend, of weekend en feestdagen), de periode van het jaar en de prijs in. Past een moment in meer blokken, dan geldt het bovenste; buiten de blokken geldt de gewone prijs. *Voorbeeld zomer en winter* vult een indeling met zes prijzen vast in.
-- **Meterstanden:** stand of maandverbruik van de stadsverwarming in GJ. Warmte is alleen per maand en jaar te zien.
+- **Meterstanden:** stand of maandverbruik van de stadsverwarming in GJ. Zelf ingevoerde warmte is alleen per maand en jaar te zien.
 - **Bedragen** worden steeds opnieuw berekend; een tarief achteraf wijzigen verandert de bedragen en niet het verbruik.
 - **Bespaard door batterij** is de rekening zonder batterij min de rekening met batterij. Per uur of dag kan dat negatief zijn.
 - **Salderen** (tot 2027) wordt verrekend vanaf het begin van het contract, per contractjaar. Dat is de begindatum van de periode, of een ingevulde dag en maand als de prijs tijdens het contract wijzigde. Bij meer tarieven valt teruglevering eerst weg tegen afname in hetzelfde tarief; een overschot gaat naar verhouding af van de afname in de andere tarieven. Dag- en maandbedragen zijn dan een benadering.
@@ -86,6 +86,21 @@ kWh te zien.
 - Kosten per apparaat zijn een schatting tegen de inkoopprijs van elk moment.
 
 Alleen een beheerder kan tarieven en standen wijzigen.
+
+### Stadsverwarming koppelen
+
+Met de integratie [Eneco](https://github.com/frankwiersma/ha-eneco) hoef je
+verbruik en kosten van de stadsverwarming niet zelf in te voeren.
+
+1. Installeer Eneco via HACS en log in met je Mijn Eneco-gegevens. Energiepilot krijgt die gegevens niet te zien.
+2. Ga in de kaart naar **Meterstanden** en kies **Koppelen**.
+3. Kies *Eneco heat*. De historie wordt meteen overgenomen; daarna kijkt Energiepilot elk uur of er iets nieuws is.
+
+- Verbruik is te zien per jaar, maand, dag en uur. Van de eerste tijd heeft Eneco soms alleen dagtotalen.
+- Kosten komen van Eneco, inclusief btw en vaste kosten. Een eigen warmtetarief geldt alleen voor dagen zonder kosten van Eneco.
+- Eneco loopt achter: de laatste dagen kunnen nog ontbreken.
+- Ontkoppelen laat de overgenomen gegevens staan.
+- Andere statistieken in GJ zijn ook te koppelen. De kosten volgen dan uit je eigen tarief.
 
 ## Gegevens
 

@@ -21,6 +21,7 @@ const KLEUR = {
   opbrengst: "var(--success-color, #43a047)",
   verlies: "var(--error-color, #db4437)",
   warmte: "#d85a30",
+  gj: "#378ADD",
   vast: "#888780",
   prijs: "var(--primary-color)",
 };
@@ -325,6 +326,15 @@ class EnergiepilotCard extends HTMLElement {
       this._fout = this._melding = null;
       return wie === "overzicht" ? this._laad() : this._beheer({ type: "energiepilot/beheer" });
     }
+    if (actie === "koppel") return this._koppel();
+    if (actie === "ontkoppel") {
+      if (!confirm("De koppeling stoppen? Wat al is overgenomen, blijft bewaard.")) return;
+      return this._beheer({ type: "energiepilot/warmte_koppel", bron: null });
+    }
+    if (actie === "wisbron") {
+      if (!confirm("Alle overgenomen warmtegegevens verwijderen? Wat je zelf hebt ingevoerd, blijft.")) return;
+      return this._beheer({ type: "energiepilot/warmte_koppel", bron: null, wis: true });
+    }
     if (wat === "nieuw") return this._open(wie);
     if (wat === "wijzig" || wat === "kopie") return this._open("tarief", Number(wie), wat === "kopie");
     if (actie === "stop") {
@@ -369,9 +379,20 @@ class EnergiepilotCard extends HTMLElement {
     this._teken();
   }
 
+  async _koppel() {
+    try {
+      this._bronnen = await this._hass.callWS({ type: "energiepilot/warmte_bronnen" });
+    } catch (fout) {
+      this._fout = fout.message || String(fout);
+      return this._teken();
+    }
+    this._open("koppel", this._bronnen[0]?.id);
+  }
+
   _open(wat, id, kopie) {
     this._melding = null;
-    if (wat === "stand" || wat === "maand") this._form = { wat, sleutel: "", waarde: "", nieuw: false };
+    if (wat === "koppel") this._form = { wat, bron: id };
+    else if (wat === "stand" || wat === "maand") this._form = { wat, sleutel: "", waarde: "", nieuw: false };
     else {
       const t = this._gegevens.tarieven.find((x) => x.id === id);
       this._form = t
@@ -390,6 +411,7 @@ class EnergiepilotCard extends HTMLElement {
       const { wat, id, soort, naam, van, tot, ...gegevens } = f;
       return this._beheer({ type: "energiepilot/tarief_zet", tarief: { id, soort, naam, van, tot: tot || null, gegevens } });
     }
+    if (f.wat === "koppel") return this._beheer({ type: "energiepilot/warmte_koppel", bron: f.bron });
     const waarde = Number(String(f.waarde).replace(",", "."));
     if (!f.sleutel || String(f.waarde).trim() === "" || Number.isNaN(waarde)) {
       this._melding = "Vul de datum en de waarde in.";
@@ -421,10 +443,10 @@ class EnergiepilotCard extends HTMLElement {
       <div class="groep">${this._knop("blokbij", "Tijdblok toevoegen")}${rijen.length ? "" : this._knop("blokseizoen", "Voorbeeld zomer en winter")}</div></div>`;
   }
 
-  _formulier(kop, velden) {
+  _formulier(kop, velden, knop = "Opslaan") {
     return `<form onsubmit="return false"><figcaption>${kop}</figcaption><div class="velden">${velden.map((v) => this._veld(v)).join("")}</div>
       ${this._melding ? `<p class="fout">${veilig(this._melding)}</p>` : ""}
-      <div class="groep">${this._knop("bewaar", "Opslaan", true)}${this._knop("stop", "Annuleren")}</div></form>`;
+      <div class="groep">${this._knop("bewaar", knop, true)}${this._knop("stop", "Annuleren")}</div></form>`;
   }
 
   _tarieven() {
@@ -484,13 +506,24 @@ class EnergiepilotCard extends HTMLElement {
     const f = this._form;
     let form = "";
     if (f?.wat === "stand") form = this._formulier("Meterstand", [["sleutel", "Datum", "datum"], ["waarde", "Stand in GJ", "getal"], ["nieuw", "Nieuwe meter", "vink"]]);
+    if (f?.wat === "koppel")
+      form = this._bronnen.length ? this._formulier("Stadsverwarming koppelen", [["bron", "Bron", this._bronnen.map((b) => [b.id, veilig(b.naam)])]], "Koppelen")
+        : `<form><figcaption>Stadsverwarming koppelen</figcaption><p class="leeg">Geen bron gevonden. Installeer eerst de integratie Eneco (ha-eneco, via HACS) en log daar in. Daarna kan het even duren voordat de gegevens er zijn.</p><div class="groep">${this._knop("stop", "Sluiten")}</div></form>`;
     if (f?.wat === "maand") form = this._formulier("Verbruik van een maand", [["sleutel", "Maand", "maand"], ["waarde", "Verbruik in GJ", "getal"]]);
     const reden = { overloop: "teller overgelopen", inhaal: "stilstand ingehaald", uitschieter: "uitschieter genegeerd", terug: "teller viel terug en herstelde", niveau: "teller op nieuw niveau" };
     const tijd = (t) => new Date(t).toLocaleString("nl-NL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-    return `<figure><div class="kop"><figcaption>Stadsverwarming</figcaption><div class="groep">${admin ? this._knop("nieuw:stand", "Stand invoeren") + this._knop("nieuw:maand", "Maandverbruik") : ""}</div></div>
+    const k = g.koppeling;
+    const dagVan = (t) => new Date(t).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" });
+    const gekoppeld = `<figure><div class="kop"><figcaption>Koppeling stadsverwarming</figcaption><div class="groep">${!admin ? "" : k.bron ? this._knop("ontkoppel", "Ontkoppelen")
+      : (k.aantal ? this._knop("wisbron", "Gegevens wissen") : "") + this._knop("koppel", "Koppelen")}</div></div>
+      ${k.bron ? `<p>Gekoppeld aan <b>${veilig(k.naam)}</b></p>` : ""}
+      ${k.aantal ? `<p class="klein">${getal(k.gj, 2)} GJ overgenomen, van ${dagVan(k.eerste)} tot en met ${dagVan(k.laatste)}. ${k.met_kosten ? "De kosten komen van de bron." : "De kosten volgen uit je eigen tarief."}</p>`
+        : `<p class="leeg">${k.bron ? "Nog geen gegevens ontvangen. Energiepilot kijkt elk uur opnieuw." : "Haal je verbruik en kosten automatisch op, bijvoorbeeld uit de integratie Eneco."}</p>`}
+      </figure>`;
+    return `${gekoppeld}${f?.wat === "koppel" ? form : ""}<figure><div class="kop"><figcaption>Zelf ingevoerd</figcaption><div class="groep">${admin ? this._knop("nieuw:stand", "Stand invoeren") + this._knop("nieuw:maand", "Maandverbruik") : ""}</div></div>
         ${regels.length ? `<table><tbody>${regels.map(([d, t]) => `<tr><td>${datum(d)}</td><td>${t}</td><td>${admin ? this._knop(`wisw:${d}`, "Wis") : ""}</td></tr>`).join("")}</tbody></table>`
-          : `<p class="leeg">Nog niets ingevoerd. Twee meterstanden of een maandverbruik is genoeg om te beginnen.</p>`}
-      </figure>${form}
+          : `<p class="leeg">Nog niets ingevoerd. ${k.aantal ? "Alleen nodig voor dagen die de koppeling niet heeft." : "Twee meterstanden of een maandverbruik is genoeg om te beginnen."}</p>`}
+      </figure>${f?.wat === "koppel" ? "" : form}
       <details data-d="afw"><summary>Afwijkingen (${g.afwijkingen.length})</summary><div class="schuif">
         <table><thead><tr><th>Wanneer</th><th>Meter</th><th>Van stand</th><th>Naar stand</th><th>Geteld</th><th>Reden</th></tr></thead><tbody>
         ${g.afwijkingen.map((a) => `<tr><td>${tijd(a.tot)}</td><td>${veilig(a.naam)}</td><td>${getal(a.oud, 1)}</td><td>${getal(a.nieuw, 1)}</td><td>${kwh(a.gebruikt)}</td><td>${reden[a.reden] || veilig(a.reden)}</td></tr>`).join("")}
@@ -503,7 +536,8 @@ class EnergiepilotCard extends HTMLElement {
     for (const b of blokken) for (const [k, v] of Object.entries(b.w)) som[k] = (som[k] || 0) + v;
     const rollen = new Set(data.meters.map((m) => m.rol));
     const geld = blokken.filter((b) => b.k?.totaal !== undefined).map((b) => b.k);
-    const warm = blokken.map((b) => b.h).filter(Boolean);
+    // Een dag heeft alleen warmte als er een bron gekoppeld is.
+    const warm = data.warmte_dag ? [data.warmte_dag] : blokken.map((b) => b.h).filter(Boolean);
     if (!data.meters.length && !warm.length) return `<div class="leeg">Geen gegevens in deze periode.</div>`;
     const batterij = rollen.has("laden") || rollen.has("ontladen");
     const dag = this._zicht === "dag";
@@ -590,27 +624,28 @@ class EnergiepilotCard extends HTMLElement {
         }), vak("Bespaard", KLEUR.opbrengst) + vak("Gekost", KLEUR.verlies));
     }
 
-    if (warm.length && this._zicht === "jaar") {
-      uit += figuur("Verbruik stadsverwarming", "", this._grafiek({
-        eenheid: "GJ", per, hoog: 180,
-        punten: blokken.map((b) => ({
-          van: b.van, geschat: b.h?.geschat,
-          delen: [[b.h?.gj || 0, KLEUR.warmte]],
-          popup: () => `<strong>${tijd(b)}</strong>${rij("Verbruik", b.h ? `${getal(b.h.gj, 2)} GJ` : "geen gegevens")}`,
+    // Stadsverwarming: kosten als staven (links) en verbruik als lijn (rechts).
+    // Per dag en uur alleen met echte waarden; die komen van een gekoppelde bron.
+    const warmte = dag ? (data.warmte_uren || []).map((u) => ({ van: u.van, h: { gj: u.gj, verbruik: u.kosten || 0, vast: 0, totaal: u.kosten || 0 } }))
+      : this._zicht === "jaar" || warm.some((h) => h.bron) ? blokken : [];
+    if (warm.length && warmte.length) {
+      const perWarmte = dag ? "uur" : per;
+      const metKosten = warmte.some((b) => b.h?.totaal);
+      const metVast = warmte.some((b) => b.h?.vast);
+      uit += figuur("Stadsverwarming", "", this._grafiek({
+        eenheid: metKosten ? "€" : "GJ", per: perWarmte, hoog: 200, rechts: metKosten ? { eenheid: "GJ", kleur: KLEUR.gj } : null,
+        punten: warmte.map((b) => ({
+          van: b.van, geschat: b.h?.geschat, rechts: b.h ? b.h.gj : null,
+          delen: metKosten ? [[b.h?.vast || 0, KLEUR.vast], [b.h?.verbruik || 0, KLEUR.warmte]] : [[b.h?.gj || 0, KLEUR.warmte]],
+          popup: () => `<strong>${naamVanBlok(perWarmte, new Date(b.van), true)}</strong>${!b.h ? rij("Verbruik", "geen gegevens") : `${rij("Verbruik", `${getal(b.h.gj, dag ? 3 : 2)} GJ`, metKosten ? KLEUR.gj : "")}
+            ${metKosten ? rij("Verbruikskosten", euro(b.h.verbruik), KLEUR.warmte) : ""}${b.h.vast ? `${rij("Vaste kosten", euro(b.h.vast), KLEUR.vast)}<div class="totaal"><span>Totaal</span><b>${euro(b.h.totaal)}</b></div>` : ""}`}`,
         })),
-      }), warm.some((h) => h.geschat) ? `<span><i class="arcering"></i>Deels geschat</span>` : "");
-      uit += figuur("Kosten stadsverwarming", "", this._grafiek({
-        eenheid: "€", per, hoog: 180,
-        punten: blokken.map((b) => ({
-          van: b.van, geschat: b.h?.geschat,
-          delen: [[b.h?.vast || 0, KLEUR.vast], [b.h?.verbruik || 0, KLEUR.warmte]],
-          popup: () => `<strong>${tijd(b)}</strong>${!b.h ? rij("Kosten", "geen gegevens") : `${rij("Verbruik", `${getal(b.h.gj, 2)} GJ`)}${rij("Verbruikskosten", euro(b.h.verbruik))}${rij("Vaste kosten", euro(b.h.vast))}
-            <div class="totaal"><span>Totaal</span><b>${euro(b.h.totaal)}</b></div>`}`,
-        })),
-      }), vak("Verbruik", KLEUR.warmte) + vak("Vaste kosten", KLEUR.vast));
+      }), (metKosten ? vak(metVast ? "Verbruikskosten" : "Kosten", KLEUR.warmte) + (metVast ? vak("Vaste kosten", KLEUR.vast) : "") + vak("Verbruik in GJ (rechteras)", KLEUR.gj) : "")
+        + (warmte.some((b) => b.h?.geschat) ? `<span><i class="arcering"></i>Deels geschat</span>` : ""));
     }
 
-    const apparaten = data.meters.filter((m) => m.rol === "apparaat");
+    // Wat als 0,00 kWh getoond zou worden, laten we weg.
+    const apparaten = data.meters.filter((m) => m.rol === "apparaat" && (som[m.sleutel] || 0) >= 0.005);
     const kosten = {};
     for (const k of geld) for (const [n, v] of Object.entries(k.apparaten)) kosten[n] = (kosten[n] || 0) + v;
     if (apparaten.length || warm.length) {
@@ -668,11 +703,12 @@ class EnergiepilotCard extends HTMLElement {
     return uit;
   }
 
-  _grafiek({ eenheid, per, punten, hoog = 280, lijn = false }) {
+  _grafiek({ eenheid, per, punten, hoog = 280, lijn = false, rechts = null }) {
     const n = this._grafieken.length;
     this._grafieken.push(punten);
     const breed = Math.max(260, this.clientWidth - 60);
     const links = 44, onder = 20, boven = 16;
+    const eind = breed - (rechts ? 40 : 0);
     const kant = (p, r) => p.delen.reduce((s, [v]) => s + (v * r > 0 ? v * r : 0), 0);
     const op = Math.max(0, ...punten.map((p) => kant(p, 1)));
     const neer = Math.max(0, ...punten.map((p) => kant(p, -1)));
@@ -680,17 +716,26 @@ class EnergiepilotCard extends HTMLElement {
     const top = Math.max(1, Math.ceil(op / stap)) * stap;
     const bodem = Math.ceil(neer / stap) * stap;
     const y = (v) => boven + ((top - v) / (top + bodem)) * (hoog - boven - onder);
-    const vak = (breed - links) / punten.length;
+    const vak = (eind - links) / punten.length;
+    // De rechteras gebruikt dezelfde lijnen als de linker, met eigen getallen.
+    const vakken = Math.round(top / stap);
+    const mooi = (v) => {
+      const macht = 10 ** Math.floor(Math.log10(v));
+      return [1, 2, 2.5, 5, 10].map((f) => f * macht).find((x) => x >= v * 0.9999);
+    };
+    const stapR = rechts ? mooi(Math.max(0.004, ...punten.map((p) => p.rechts || 0)) / vakken) : 1;
+    const cijfersR = stapR >= 1 && stapR % 1 === 0 ? 0 : Math.min(3, Math.ceil(-Math.log10(stapR)) + (/25$|2\.5/.test(stapR.toPrecision(2)) ? 1 : 0));
     const staaf = Math.max(1, Math.min(48, vak * 0.75));
     const cijfers = stap >= 1 ? 0 : stap >= 0.1 ? 1 : 2;
 
     let uit = `<svg data-g="${n}" width="${breed}" height="${hoog}" role="img">
       <defs><pattern id="arc${n}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-      <rect width="2" height="6" class="arc"/></pattern></defs><text x="0" y="10" class="as">${eenheid}</text>`;
+      <rect width="2" height="6" class="arc"/></pattern></defs><text x="0" y="10" class="as">${eenheid}</text>${rechts ? `<text x="${breed}" y="10" class="as" text-anchor="end">${rechts.eenheid}</text>` : ""}`;
     for (let v = -bodem; v <= top + stap / 2; v += stap) {
       const w = Math.round(v / stap) * stap;
-      uit += `<line x1="${links}" x2="${breed}" y1="${y(w)}" y2="${y(w)}" class="${w ? "lijn" : "nul"}"/>
+      uit += `<line x1="${links}" x2="${eind}" y1="${y(w)}" y2="${y(w)}" class="${w ? "lijn" : "nul"}"/>
         <text x="${links - 6}" y="${y(w) + 4}" class="as" text-anchor="end">${getal(w || 0, cijfers)}</text>`;
+      if (rechts && w >= 0) uit += `<text x="${eind + 6}" y="${y(w) + 4}" class="as">${getal(((w || 0) / stap) * stapR || 0, cijfersR)}</text>`;
     }
     // Zoveel tijdlabels als er zonder overlap passen.
     let elke = Math.max(1, Math.ceil((per === "dagdeel" ? 56 : 24) / vak));
@@ -720,6 +765,17 @@ class EnergiepilotCard extends HTMLElement {
       if (i % elke === 0)
         uit += `<text x="${mid}" y="${hoog - 4}" class="as" text-anchor="middle">${naamVanBlok(per, new Date(p.van), false)}</text>`;
     });
+    if (rechts) {
+      let d = "", weg = true, stippen = "";
+      punten.forEach((p, i) => {
+        if (p.rechts === null) return void (weg = true);
+        const x = links + vak * (i + 0.5), h = y((p.rechts / stapR) * stap);
+        d += `${weg ? "M" : "L"}${x} ${h}`;
+        weg = false;
+        stippen += `<circle cx="${x}" cy="${h}" r="2.5" style="fill:${rechts.kleur}"/>`;
+      });
+      uit += `<path d="${d}" fill="none" stroke-width="2" style="stroke:${rechts.kleur}"/>${stippen}`;
+    }
     if (pad) uit += `<path d="${pad}" fill="none" stroke-width="2" style="stroke:${punten[0].delen[0][1]}"/>`;
     punten.forEach((p, i) => {
       uit += `<rect class="raak" data-i="${i}" x="${links + vak * i}" y="0" width="${vak}" height="${hoog}"/>`;

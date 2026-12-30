@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 (30 december 2026)
+
+- Stadsverwarming koppelen: verbruik en kosten automatisch overnemen, bijvoorbeeld uit de integratie [Eneco](https://github.com/frankwiersma/ha-eneco). Koppelen gaat op het tabblad **Meterstanden**
+- Met een koppeling is de stadsverwarming ook per dag en per uur te zien
+- Eén grafiek voor de stadsverwarming: kosten als staven (linkeras) en verbruik in GJ als lijn (rechteras)
+- Verbruik dat zelf is ingevoerd blijft staan en vult de dagen die de koppeling niet heeft
+- Apparaten zonder verbruik in de gekozen periode staan niet meer in het kostenoverzicht
+- Opgelost: melding "database is gesloten" in het logboek als je snel achter elkaar apparaten toevoegt
+
 ## 0.6.2 (30 december 2026)
 
 - Opgelost: werd het verbruik van een apparaat achteraf op een andere tijd gezet, dan kon het begin van de beurt wegvallen

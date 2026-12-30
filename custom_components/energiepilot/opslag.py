@@ -27,7 +27,7 @@ from .kern.meten import KWARTIER_S, UUR_S, Blok
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSIE = 3
+VERSIE = 4
 KOPIEEN = 4
 STAND_DAGEN = 60
 TERUG_S = 2 * UUR_S  # zo ver terug kan een verandering begonnen zijn
@@ -37,6 +37,10 @@ WARMTE = """
 CREATE TABLE IF NOT EXISTS warmte_stand (datum TEXT PRIMARY KEY, stand REAL NOT NULL,
     nieuw INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS warmte_maand (maand TEXT PRIMARY KEY, gj REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS warmte_bron (id INTEGER PRIMARY KEY CHECK (id = 1),
+    bron TEXT NOT NULL, naam TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS warmte_uur (start INTEGER PRIMARY KEY, gj REAL NOT NULL,
+    kosten REAL, vast REAL);
 """
 
 SCHEMA = """
@@ -95,6 +99,9 @@ CREATE TABLE tarief (
 );
 """
 
+# (begin, GJ, verbruikskosten, vaste kosten); kosten alleen als de bron ze geeft.
+type WarmteUur = tuple[int, float, float | None, float | None]
+
 
 def _gelijk(ervoor: Reeks, eigen: dict[int, float]) -> tuple[float, float]:
     """De laatste kwartiergrens waarop onze stand en die van nu gelijk zijn.
@@ -111,6 +118,10 @@ def _gelijk(ervoor: Reeks, eigen: dict[int, float]) -> tuple[float, float]:
         if d <= GELIJK_KWH:
             return r
     return min(verschil)[1] if verschil else ervoor[-1]
+
+
+class Gesloten(RuntimeError):
+    """De database is al dicht, want Energiepilot stopt of laadt opnieuw."""
 
 
 class TeNieuw(Exception):
@@ -232,7 +243,7 @@ class Database:
     @property
     def db(self) -> sqlite3.Connection:
         if self._db is None:
-            raise RuntimeError("database is gesloten")
+            raise Gesloten("database is gesloten")
         return self._db
 
     # ── wekelijkse kopie ──
@@ -392,6 +403,7 @@ class Database:
             db.execute(
                 "UPDATE OR IGNORE meter SET bron = ? WHERE bron = ?", (nieuw, oud)
             )
+            db.execute("UPDATE warmte_bron SET bron = ? WHERE bron = ?", (nieuw, oud))
 
     def staat(self, meter: int) -> Meterstaat:
         with self._slot:
@@ -600,6 +612,50 @@ class Database:
                     "INSERT OR REPLACE INTO warmte_maand VALUES (?, ?)",
                     (sleutel, waarde),
                 )
+
+    def warmtebron(self) -> dict[str, Any]:
+        """De gekoppelde bron en wat ervan bewaard is."""
+        with self._slot:
+            bron = self.db.execute("SELECT bron, naam FROM warmte_bron").fetchone()
+            rij = self.db.execute(
+                "SELECT count(*), min(start), max(start), sum(gj), count(kosten) "
+                "FROM warmte_uur"
+            ).fetchone()
+        namen = ("aantal", "eerste", "laatste", "gj", "met_kosten")
+        return {
+            "bron": bron[0] if bron else None,
+            "naam": bron[1] if bron else None,
+            **dict(zip(namen, rij, strict=True)),
+        }
+
+    def koppel_warmte(self, bron: str | None, naam: str = "", wis: bool = False):
+        """Zonder bron stopt de koppeling; de gegevens gaan alleen weg met `wis`."""
+        with self._transactie() as db:
+            db.execute("DELETE FROM warmte_bron")
+            if wis:
+                db.execute("DELETE FROM warmte_uur")
+            if bron:
+                db.execute("INSERT INTO warmte_bron VALUES (1, ?, ?)", (bron, naam))
+
+    def warmte_uren(self) -> list[WarmteUur]:
+        with self._slot:
+            return self.db.execute(
+                "SELECT start, gj, kosten, vast FROM warmte_uur ORDER BY start"
+            ).fetchall()
+
+    def zet_warmte_uren(self, bron: str, uren: list[WarmteUur]) -> None:
+        """Vervang de tijd die `uren` beslaat; wat daarbuiten ligt, blijft."""
+        if not uren:
+            return
+        with self._transactie() as db:
+            nu = db.execute("SELECT bron FROM warmte_bron").fetchone()
+            if not nu or nu[0] != bron:  # ondertussen ontkoppeld of gewisseld
+                return
+            db.execute(
+                "DELETE FROM warmte_uur WHERE start BETWEEN ? AND ?",
+                (min(uren)[0], max(uren)[0]),
+            )
+            db.executemany("INSERT INTO warmte_uur VALUES (?, ?, ?, ?)", uren)
 
     def marktprijzen(self, van: int, tot: int) -> list[tuple[int, int, float]]:
         with self._slot:

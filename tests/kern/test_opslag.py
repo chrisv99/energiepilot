@@ -164,3 +164,33 @@ def test_achteraf_verplaatst_verbruik_raakt_niet_kwijt(db, begin) -> None:
     for q in range(36_000, 42_000, 900):
         assert per_kwartier[q] == pytest.approx(echt(q + 900) - echt(q), abs=0.002)
     assert herzien(db.standen(m, 0), nu) is None
+
+
+def test_warmtebron(tmp_path) -> None:
+    d = Database(tmp_path)
+    d.open()
+    d.db.execute("DROP TABLE warmte_bron")
+    d.db.execute("DROP TABLE warmte_uur")
+    d.db.execute("PRAGMA user_version = 3")
+    d.sluit()
+    d.open()
+    assert d.warmtebron()["bron"] is None and d.warmte_uren() == []
+    d.zet_warmte_uren("eneco:a", [(0, 1.0, None, None)])
+    assert d.warmte_uren() == []  # niet gekoppeld
+    d.koppel_warmte("eneco:a", "Eneco")
+    d.zet_warmte_uren("eneco:a", [(i * 3600, 1.0, 2.0, 0.1) for i in range(5)])
+    # Verbeterde uren vervangen de tijd die ze beslaan, en niets daarbuiten.
+    d.zet_warmte_uren("eneco:a", [(3600, 3.0, 6.0, 0.1), (3 * 3600, 1.0, 2.0, 0.1)])
+    assert [(s // 3600, gj) for s, gj, *_ in d.warmte_uren()] == [
+        (0, 1.0),
+        (1, 3.0),
+        (3, 1.0),
+        (4, 1.0),
+    ]
+    d.hernoem_bron("eneco:a", "eneco:b")
+    assert d.warmtebron()["bron"] == "eneco:b" and d.warmtebron()["gj"] == 6.0
+    d.koppel_warmte(None)
+    assert d.warmtebron()["aantal"] == 4
+    d.koppel_warmte(None, wis=True)
+    assert d.warmtebron()["aantal"] == 0
+    d.sluit()

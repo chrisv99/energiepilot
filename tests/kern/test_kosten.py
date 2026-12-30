@@ -305,3 +305,44 @@ def test_onjuist_tijdblok_geweigerd(fout):
         tarief(vorm="blokken", blokken=[b])
     with pytest.raises(k.Fout, match="minstens"):
         tarief(vorm="blokken", blokken=[])
+
+
+def test_warmte_van_bron_gaat_voor():
+    dag = ts("2026-01-01T00:00")
+    uren = [(dag + i * 3600, 0.01, 0.4, 0.07) for i in range(48)]
+    b = k.warmte_van_bron(uren, TZ)
+    assert b[date(2026, 1, 2)].uren == 24
+    # Zelf ingevoerd: 3,38 GJ in januari. De bron telt er 0,48; de rest gaat
+    # naar de 29 dagen die de bron niet heeft.
+    d = k.warmte_per_dag([], {"2026-01": 3.38}, b)
+    assert d[date(2026, 1, 1)] == (pytest.approx(0.24), False)
+    assert d[date(2026, 1, 9)] == (pytest.approx(0.1), True)
+    assert sum(gj for gj, _ in d.values()) == pytest.approx(3.38)
+
+    dagen = [date(2026, 1, 1) + timedelta(days=i) for i in range(3)]
+    grens = [dag + i * 86400 for i in range(4)]
+    t = [tarief(soort="warmte", vast_per_maand=0)]
+    een, _, drie = k.warmte(d, grens, dagen, t, TZ, b)
+    assert een["verbruik"] == pytest.approx(9.6) and een["bron"]
+    assert een["vast"] == pytest.approx(1.68)
+    assert drie["verbruik"] == pytest.approx(4) and not drie["bron"]
+
+
+def test_warmte_van_bron_zonder_kosten():
+    """Zonder kosten, of met 0 euro bij verbruik, geldt het eigen tarief."""
+    dag = ts("2026-01-01T00:00")
+    for kosten, vast in ((None, None), (0.0, 0.0)):
+        b = k.warmte_van_bron([(dag, 0.5, kosten, vast)], TZ)
+        d = k.warmte_per_dag([], {}, b)
+        t = [tarief(soort="warmte", vast_per_maand=0)]
+        r = k.warmte(d, [dag, dag + 86400], [date(2026, 1, 1)], t, TZ, b)[0]
+        assert r["verbruik"] == pytest.approx(20)
+    # Een dag zonder verbruik kost wel vast.
+    b = k.warmte_van_bron([(dag, 0.0, 0.0, 1.8)], TZ)
+    assert b[date(2026, 1, 1)].vast == 1.8
+
+
+def test_dag_van_25_uur():
+    begin = ts("2026-10-25T00:00")
+    b = k.warmte_van_bron([(begin + i * 3600, 0.1, None, None) for i in range(26)], TZ)
+    assert [x.uren for x in b.values()] == [25, 1]

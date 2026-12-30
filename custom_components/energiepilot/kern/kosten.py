@@ -570,11 +570,56 @@ def prijsblokken(
 # ── stadsverwarming ──
 
 
+@dataclass
+class Brondag:
+    """Eén dag van de gekoppelde bron; kosten zijn None als de bron ze niet geeft."""
+
+    gj: float = 0.0
+    kosten: float | None = None
+    vast: float | None = None
+    uren: int = 0
+
+
+def warmte_van_bron(
+    uren: Iterable[tuple[int, float, float | None, float | None]], tz: tzinfo
+) -> dict[date, Brondag]:
+    uit: dict[date, Brondag] = {}
+    for ts, gj, kosten, vast in uren:
+        d = uit.setdefault(datetime.fromtimestamp(ts, tz).date(), Brondag())
+        d.gj += gj
+        d.uren += 1
+        if kosten is not None:
+            d.kosten = (d.kosten or 0.0) + kosten
+        if vast is not None:
+            d.vast = (d.vast or 0.0) + vast
+    for d in uit.values():
+        # Van de eerste maand geeft Eneco verbruik met 0 euro: dan is de prijs
+        # onbekend, want vaste kosten zijn er elke dag.
+        if d.gj > 0 and not d.kosten and not d.vast:
+            d.kosten = d.vast = None
+    return uit
+
+
 def warmte_per_dag(
-    standen: list[tuple[str, float, bool]], maanden: dict[str, float]
+    standen: list[tuple[str, float, bool]],
+    maanden: dict[str, float],
+    bron: dict[date, Brondag] | None = None,
 ) -> dict[date, tuple[float, bool]]:
-    """Dag → (GJ, geschat). Een stand geldt aan het begin van zijn dag."""
+    """Dag → (GJ, geschat). Een stand geldt aan het begin van zijn dag.
+
+    Dagen van de gekoppelde bron gaan voor. Wat zelf is ingevoerd vult de
+    andere dagen, zonder het deel dat de bron al telt.
+    """
+    bron = bron or {}
     uit: dict[date, tuple[float, bool]] = {}
+
+    def verdeel(a: date, n: int, gj: float, geschat: bool) -> None:
+        dagen = [a + timedelta(days=i) for i in range(n)]
+        open_ = [d for d in dagen if d not in bron]
+        rest = max(0.0, gj - sum(bron[d].gj for d in dagen if d in bron))
+        for d in open_:
+            uit[d] = (rest / len(open_), geschat or len(open_) < n)
+
     rij = sorted(standen)
     for (d1, s1, _), (d2, s2, nieuw) in zip(rij, rij[1:], strict=False):
         a, b = date.fromisoformat(d1), date.fromisoformat(d2)
@@ -582,16 +627,12 @@ def warmte_per_dag(
             continue
         n = (b - a).days
         # Precies een hele maand is niet geschat.
-        heel = a.day == 1 and b.day == 1 and n <= 31
-        for i in range(n):
-            uit[a + timedelta(days=i)] = ((s2 - s1) / n, not heel)
+        verdeel(a, n, s2 - s1, not (a.day == 1 and b.day == 1 and n <= 31))
     for maand, gj in maanden.items():
         jaar, m = map(int, maand.split("-"))
         a = date(jaar, m, 1)
-        n = (date(jaar + m // 12, m % 12 + 1, 1) - a).days
-        for i in range(n):
-            uit[a + timedelta(days=i)] = (gj / n, False)
-    return uit
+        verdeel(a, (date(jaar + m // 12, m % 12 + 1, 1) - a).days, gj, False)
+    return uit | {d: (b.gj, False) for d, b in bron.items()}
 
 
 def warmte(
@@ -600,9 +641,19 @@ def warmte(
     dagen: Iterable[date],
     tarieven: list[dict],
     tz: tzinfo,
+    bron: dict[date, Brondag] | None = None,
 ) -> list[dict[str, Any] | None]:
+    """Kosten van de bron zelf gaan voor; anders geldt het ingevulde tarief."""
+    bron = bron or {}
     uit = [
-        {"gj": 0.0, "verbruik": 0.0, "vast": 0.0, "geschat": False, "er": False}
+        {
+            "gj": 0.0,
+            "verbruik": 0.0,
+            "vast": 0.0,
+            "geschat": False,
+            "bron": False,
+            "er": False,
+        }
         for _ in grenzen[:-1]
     ]
     for d in dagen:
@@ -611,14 +662,20 @@ def warmte(
             continue
         v = uit[bisect_right(grenzen, middag) - 1]
         g = tarief_op(tarieven, "warmte", d)
+        b = bron.get(d)
         if d in per_dag:
             gj, geschat = per_dag[d]
             v["er"] = True
             v["gj"] += gj
             v["geschat"] |= geschat
-            if g:
+            v["bron"] |= b is not None
+            if b and b.kosten is not None:
+                v["verbruik"] += b.kosten
+            elif g:
                 v["verbruik"] += gj * g["prijs_per_gj"]
-        if g:
+        if b and b.vast is not None:
+            v["vast"] += b.vast
+        elif g:
             v["er"] = True
             v["vast"] += g["vast_per_maand"] / DAGEN_PER_MAAND
     return [
@@ -630,6 +687,7 @@ def warmte(
             "vast": round(v["vast"], 4),
             "totaal": round(v["verbruik"] + v["vast"], 4),
             "geschat": v["geschat"],
+            "bron": v["bron"],
         }
         for v in uit
     ]
